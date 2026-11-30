@@ -55,6 +55,8 @@ class EventManagerImpl(
     private val prevX = FloatArray(maxPointers)
     private val prevY = FloatArray(maxPointers)
     private var lastHistoryTime = 0L
+    /** 上一个事件的时间戳；历史采样只在本帧区间 [上一事件, 当前事件] 内插值。 */
+    private var lastEventTime = 0L
 
     /**
      * 拟人化开关：按下的那一刻给触点压力与接触面积取一组随机值。
@@ -106,6 +108,7 @@ class EventManagerImpl(
         if (gestureDownTime == 0L) {
             gestureDownTime = touchClock.startGesture(SystemClock.uptimeMillis())
             lastHistoryTime = gestureDownTime
+            lastEventTime = gestureDownTime
         }
 
         // Initialize
@@ -165,6 +168,7 @@ class EventManagerImpl(
         if (activePointerCount == 0) {
             gestureDownTime = 0L
             lastHistoryTime = 0L
+            lastEventTime = 0L
             touchClock.endGesture()
         }
         return removedIndex
@@ -179,6 +183,7 @@ class EventManagerImpl(
         // allocations on every MOVE event of a mouse-aim gesture (GC churn on
         // the hottest injection path).
         val sanitized = sanitizeAction(action)
+        val previousEventTime = lastEventTime
         val stamp = touchClock.stamp(SystemClock.uptimeMillis())
         val event = MotionEvent.obtain(
             stamp.downTimeMs,
@@ -199,8 +204,9 @@ class EventManagerImpl(
             0
         )
         if ((sanitized and MotionEvent.ACTION_MASK) == MotionEvent.ACTION_MOVE) {
-            appendHistoricalSamples(event, stamp)
+            appendHistoricalSamples(event, stamp, previousEventTime)
         }
+        lastEventTime = stamp.eventTimeMs
         rememberPositions()
         return event
     }
@@ -214,11 +220,13 @@ class EventManagerImpl(
      * 特征。这里把上一帧到当前帧之间的位移线性拆成 1–3 个中间点，时间戳按上报周期
      * 倒推，保证落在 (downTime, eventTime) 内且严格递增。
      */
-    private fun appendHistoricalSamples(event: MotionEvent, stamp: TouchStamp) {
+    private fun appendHistoricalSamples(event: MotionEvent, stamp: TouchStamp, previousEventTime: Long) {
         if (!SYNTHETIC_HISTORY_ENABLED || activePointerCount <= 0) return
-        val span = stamp.eventTimeMs - stamp.downTimeMs
-        if (span < HISTORY_MIN_SPAN_MS) return
-        val floor = maxOf(stamp.downTimeMs, lastHistoryTime)
+        val frameStart = maxOf(previousEventTime, stamp.downTimeMs)
+        val frameSpan = stamp.eventTimeMs - frameStart
+        // 一帧不到一个上报周期时不补点，否则时间戳会挤在同一毫秒里。
+        if (frameSpan < HISTORY_MIN_SPAN_MS) return
+        val floor = maxOf(frameStart, lastHistoryTime)
         val times = ArrayList<Long>(HISTORY_MAX_POINTS)
         var cursor = stamp.eventTimeMs - HISTORY_STEP_MS
         while (cursor > floor && times.size < HISTORY_MAX_POINTS) {
@@ -229,7 +237,8 @@ class EventManagerImpl(
         times.reverse()
         val coords = Array(activePointerCount) { MotionEvent.PointerCoords() }
         for (time in times) {
-            val fraction = ((time - stamp.downTimeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+            // 本帧内的相对位置：上一帧落点 → 当前落点的线性插值。
+            val fraction = ((time - frameStart).toFloat() / frameSpan.toFloat()).coerceIn(0f, 1f)
             for (i in 0 until activePointerCount) {
                 coords[i].copyFrom(coordsArray[i])
                 coords[i].x = prevX[i] + (coordsArray[i].x - prevX[i]) * fraction
@@ -315,6 +324,7 @@ class EventManagerImpl(
         activePointerCount = 0
         gestureDownTime = 0L
         lastHistoryTime = 0L
+        lastEventTime = 0L
         touchClock.endGesture()
         return true
     }
