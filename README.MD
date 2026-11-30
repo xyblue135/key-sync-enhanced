@@ -4,6 +4,7 @@
 - 路径：`D:\2document\00_github\key-sync-enhanced`
 - 安卓端「键盘鼠标 → 触屏」映射工具：把物理键鼠输入翻译成游戏内的触摸事件并注入。
 - 注入依赖 **Shizuku**（免 root 的 ADB 级权限），所以设备上必须先激活 Shizuku 并授权，另需「悬浮窗」权限。
+- **本产品不考虑 root**：不使用 Magisk / KernelSU、不加载内核模块、不写 `/dev/uinput`、不 hook 任何进程。理由与「root 能做到什么」的说明见 §8.0 与 §8.1.3。
 - 这是 **KeySync 的增强分支**（enhanced fork），在原始运行时之上加了一层「预设层」，并持续做了可用性改造。
 
 构建配置（`app/build.gradle.kts`）：
@@ -13,7 +14,7 @@
 | namespace / applicationId | `com.devoid.keysync` |
 | compileSdk / targetSdk | 36 |
 | minSdk | 29 |
-| versionCode / versionName | 74 / `2.04-android16` |
+| versionCode / versionName | 106 / `4.0-android16` |
 | debug 变体 | applicationId 后缀 `.fpsdebug`，versionName 后缀 `-debug` |
 | Kotlin / Java | 17 |
 
@@ -102,6 +103,7 @@
 1. **UI 层（Compose）** —— `MainScreen`（游戏列表 / 启动入口）、`SettingsScreen`（设置）、`AboutScreen`；悬浮层在 `ui/overlay/*`。
 2. **状态层** —— `FloatingWindowStateManager`（Hilt 单例）持有全部 StateFlow：Profile、按键项、编辑态、按键显隐、拟人化、透明度等，并负责持久化与**旧数据迁移**。
 3. **注入层** —— `EventHandler`（核心状态机）→ `EventManagerImpl` / `EventInjectorImpl` → 经 Shizuku 注入触摸事件。
+4. **真实感层** —— `domain/injection/`：`TouchClock`（时间戳反推采集延迟）、`ContactDrift`（触点几何漂移）、`LandingAnchor`（落点锚定）、`IntervalSampler`（间隔分布）、`TouchDeviceResolver`（真实触摸屏 deviceId）。纯 Kotlin、无 Android 依赖之外的副作用，全部有单测约束分布形状。
 
 关键文件职责：
 
@@ -110,6 +112,9 @@
 | `service/FloatingBubbleService.kt` | 前台服务 + 悬浮窗（WindowManager overlay）+ **通知栏控制面** |
 | `service/FloatingWindowStateManager.kt` | 全局状态中心（946 行）：Profile / 按键 / 编辑态 / 拟人化 / 迁移 / 持久化 |
 | `domain/EventHandler.kt` | 键鼠事件 → 触摸事件的核心状态机（856 行）：WASD 摇杆、开火、倍镜、滚轮、拟人化 |
+| `domain/EventManagerImpl.kt` | 触点集合 → `MotionEvent`：downTime 语义、历史采样、deviceId、触点几何、action 兜底 |
+| `domain/injection/TouchRealism.kt` | `TouchClock` / `ContactDrift` / `LandingAnchor` / `IntervalSampler`，见 §8.1 |
+| `domain/injection/TouchDeviceResolver.kt` | 真实触摸屏 deviceId 解析（纯函数选择规则，可单测） |
 | `domain/MouseButtonTracker.kt` | 鼠标按钮位去重：把 `MotionEvent` 按钮与鼠标来源的 Back/Forward 键盘事件归一成一次边沿 |
 | `domain/MouseInputs.kt` | 侧键 / 滚轮四向的私有键码、鼠标键码映射、滚轮小数累计 |
 | `domain/EventInjectorImpl.kt` | 注入串行队列 + 高频 MOVE 合并（鼠标 125–1000Hz） |
@@ -213,7 +218,7 @@ KEY_F13 ... KEY_F24                → 额外键被当成键盘键（可绑定�
 
 | 维度 | 行为 |
 |---|---|
-| 落点分布（普通按键） | 二维高斯（Rayleigh 半径）采样（`EventHandler.jitterOffset()`），多数落在中心附近、保留随机长尾；半径上限按**按钮实际尺寸**限制为直径的 18%（半径的 36%），所以调大强度也不会按出按钮判定区；尺寸未知时退回 `强度% × 8px` |
+| 落点分布（普通按键） | **稳定锚点 + Rayleigh 抖动**（`EventHandler.jitterOffset()` → `LandingAnchor`）：每个按钮一个手感锚点，首次按压在按钮内 55% 半径处圆盘采样，之后每次按压最多游走安全半径的 2%；本次落点 = 锚点 + Rayleigh 抖动（σ=0.22R），整体夹在安全半径内。真人重复按同一个按钮落点方差很小，旧实现每次重新撒点反而是机器特征；半径上限按**按钮实际尺寸**限制为直径的 18%（半径的 36%），所以调大强度也不会按出按钮判定区；尺寸未知时退回 `强度% × 8px` |
 | 落点分布（WASD） | 每次换向采样一次偏置：角度 ≤ ±1.2°、半径 ≥ 99.2%（`biasedDirection()`）；按住期间按「WASD 方向晃动」参数做 ≤ ±1.5° 的缓慢摆头（`jitterTarget()`）。**满值也不会压到慢走/死区** |
 | 落点随机（WASD） | 每次换向 / 重新按下另采一次：半径只向外延伸（普通 0–5%、疾跑 0–3.5%），方向偏移 ≤ ±1.8°（疾跑 ±2.5°）；普通移动与疾跑都生效，用来消除「每次落在同一像素」的机械感 |
 | 疾跑切换 | 默认不 release：按下 / 松开 Shift 时，从当前落点沿同一方向在 60ms 内拉到（或拉回）疾跑半径，和换向过渡共用开关与时长。关闭过渡后恢复「release + 在新落点重新 DOWN」的瞬移方式（个别浮动摇杆游戏只能这样触发疾跑） |
@@ -222,12 +227,12 @@ KEY_F13 ... KEY_F24                → 额外键被当成键盘键（可绑定�
 | WASD 换向过渡 | 统一用二次贝塞尔曲线，首尾点精确落在目标落点：A↔D、W↔S 这类大换向弯成明显的半圆弧，不再横穿摇杆中心形成直线；新按下时首次落点直接取目标方向 55%–75% 半径处（±8° 随机），不再从摇杆正中心起，消除放射状直线；松开全部方向键后有 80ms 回中窗口，期间按新方向会取消回中直接接弧。弯道方向、内切幅度（0.86–0.96）与时长（±15%）每次随机，默认 60ms（可调 40–200ms），补 6–18 个中间点。关闭后换向回到 8 向瞬移 |
 | WASD 持键 | 开关打开时在「WASD 随机间隔」区间内均匀采样（默认 200–300ms），关闭时回落到通用间隔 ±20% 随机；只发 MOVE（`JoystickMotion.jitter()`），**绝不 reanchor**（见 6.1） |
 | 普通按键持键 | HOLD / MIXED 同样按该间隔微抖，只对单点落位（`position == end`）生效；滑动类按键跳过，避免把触点拽回锚点 |
-| TAP 点击 | 按住时长采样：多数 50–85ms，约 15% 为 85–125ms（`sampleTapHoldDuration()`）；中点补一帧 0.3–1.2px 位移 |
-| 宏 / 切近战序列 | 每次点击的按住时长与间隔都采样；切近战的间隔由预设的「连点间隔」决定（5–1000ms，默认 10ms），±10% 抖动 |
-| 触点参数 | 压力 `0.82–1.00`、`size` `0.85–1.00`、接触面积 ±15%，每个触点在按下时独立取样（`EventManagerImpl`） |
+| TAP 点击 | 按住时长**对数正态**采样（中位数 62ms、σ=0.22、范围 50–125ms，`IntervalSampler.tapHoldMs()`）；中点补一帧 0.3–1.2px 位移 |
+| 宏 / 切近战序列 | 每次点击的按住时长与间隔都采样；按住时长对数正态（中位数 55ms、范围 45–95ms）；切近战的间隔由预设的「连点间隔」决定（5–1000ms，默认 10ms），±10% 抖动 |
+| 触点参数 | 按压期间**持续随机游走**（`ContactDrift`）：压力 `0.55–1.00` 且与 `size` 相关（`size = 0.62 + 压力×0.36 ± 0.015`），`touchMajor` 在 12–48px 内漂移、`touchMinor = major × 0.86–0.96`。旧实现只在 DOWN 采样一次、整段手势恒定 |
 | 关闭行为 | 两路拟人化都关闭时恢复固定压力/面积；强度最低 1（几乎零偏移），不启动位置循环 |
 
-拟人化是全局设置，对所有预设统一生效。它只能改变轨迹与触点参数，无法改变事件的设备身份（`deviceId`）。
+拟人化是全局设置，对所有预设统一生效。4.0 起它不只改轨迹与触点参数：事件的 `deviceId`（真实触摸屏）、`eventTime`（反推采集延迟）、历史采样点数也一并真实化，见 §8.1 与 `docs/DETECTION_SURFACE.md`。
 
 ### 3.6 快捷换位（1/2 / X）与横竖屏投影
 
