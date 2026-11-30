@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+      仅存在于 debug 构建的采集器：把注入事件与原厂触摸事件按字段并排打印出来，
+      用于校准"注入事件还有哪些字段一眼可分"。release 包不包含这个 Activity。
+    -->
+    <application>
+        <activity
+            android:name=".debug.EventProbeActivity"
+            android:exported="true"
+            android:label="事件探针"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

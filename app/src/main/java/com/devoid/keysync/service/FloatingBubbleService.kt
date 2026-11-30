@@ -596,6 +596,9 @@ class FloatingBubbleService : Service() {
             PixelFormat.TRANSLUCENT
         )
         baseLP.gravity = Gravity.START or Gravity.TOP
+        // 悬浮窗的 title 会出现在 dumpsys window 与无障碍窗口列表里。默认值是该
+        // 进程的包名/类名，等于把身份直接写进窗口属性；这里换成中性的描述。
+        runCatching { baseLP.title = getString(R.string.overlay_window_title) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Without this the window is inset around a display cutout, which
             // reintroduces the same unreachable strip on the cutout side.

@@ -2,12 +2,15 @@ package com.devoid.keysync.domain
 
 import android.os.SystemClock
 import android.util.SparseIntArray
-import android.view.Display
 import android.view.InputDevice
 import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
+import com.devoid.keysync.domain.injection.ContactDrift
+import com.devoid.keysync.domain.injection.ContactSample
+import com.devoid.keysync.domain.injection.TouchClock
+import com.devoid.keysync.domain.injection.TouchDeviceResolver
+import com.devoid.keysync.domain.injection.TouchStamp
 import com.devoid.keysync.model.EventManager
-import kotlin.random.Random
 
 /**
  * Tracks the synthetic touch pointers that are currently "on screen" and builds
@@ -27,7 +30,11 @@ import kotlin.random.Random
  * 3. **Contact geometry must be non-zero.** A real touchscreen always reports
  *    touchMajor/touchMinor; leaving them at 0 makes some engines drop the point.
  */
-class EventManagerImpl : EventManager {
+class EventManagerImpl(
+    private val touchClock: TouchClock = TouchClock(),
+    private val contactDrift: ContactDrift = ContactDrift(),
+    private val deviceIdProvider: () -> Int = { TouchDeviceResolver.touchscreenDeviceId() },
+) : EventManager {
     private val maxPointers = 16 // practical multi-touch ceiling; avoids rejecting common key combinations
     private val pointerIndexMap = SparseIntArray(maxPointers)
     private var activePointerCount = 0
@@ -39,6 +46,15 @@ class EventManagerImpl : EventManager {
 
     private val propsArray = Array(maxPointers) { MotionEvent.PointerProperties() }
     private val coordsArray = Array(maxPointers) { MotionEvent.PointerCoords() }
+
+    /**
+     * 上一帧各触点的坐标，只用于给 ACTION_MOVE 补历史采样点（见
+     * [appendHistoricalSamples]）。真实触摸屏每个上报帧都会带 1–3 个中间采样，
+     * 只发一个干净落点的 MOVE 是合成事件里最稳定的特征之一。
+     */
+    private val prevX = FloatArray(maxPointers)
+    private val prevY = FloatArray(maxPointers)
+    private var lastHistoryTime = 0L
 
     /**
      * 拟人化开关：按下的那一刻给触点压力与接触面积取一组随机值。
@@ -56,6 +72,18 @@ class EventManagerImpl : EventManager {
         const val MAX_POINTER_ID = 31
         /** Contact size reported for synthetic fingers, in pixels. */
         const val CONTACT_SIZE_PX = 24f
+
+        /**
+         * 是否为 MOVE 补历史采样点。真实触摸屏每个上报帧携带 1–3 个中间采样，
+         * `getHistoricalSize()` 恒为 0 的事件集合在统计上一眼可分。
+         */
+        const val SYNTHETIC_HISTORY_ENABLED = true
+        /** 历史采样点的最小间隔（对应 125–250Hz 的面板上报周期）。 */
+        const val HISTORY_STEP_MS = 4L
+        /** 单帧最多补几个历史点；超过 3 个会让引擎的历史缓冲变重。 */
+        const val HISTORY_MAX_POINTS = 3
+        /** 距上一个事件不足该间隔时不补点，避免时间戳挤在一起。 */
+        const val HISTORY_MIN_SPAN_MS = 6L
     }
 
     override suspend fun addPointer(id: Int, x: Float, y: Float): Int {
@@ -73,9 +101,12 @@ class EventManagerImpl : EventManager {
         pointerIndexMap.put(id, index)
 
         // The first pointer of a gesture fixes the downTime for everything that
-        // follows until the last finger lifts.
-        if (gestureDownTime == 0L)
-            gestureDownTime = SystemClock.uptimeMillis()
+        // follows until the last finger lifts. TouchClock 同时反推采集延迟，
+        // 让 eventTime 落后于注入时刻 6–25ms，而不是等于注入瞬间。
+        if (gestureDownTime == 0L) {
+            gestureDownTime = touchClock.startGesture(SystemClock.uptimeMillis())
+            lastHistoryTime = gestureDownTime
+        }
 
         // Initialize
         propsArray[index].also { props ->
@@ -87,13 +118,7 @@ class EventManagerImpl : EventManager {
             coords.x = x
             coords.y = y
             if (humanizeContact) {
-                coords.pressure = 0.82f + Random.nextFloat() * 0.18f
-                coords.size = 0.85f + Random.nextFloat() * 0.15f
-                val contact = CONTACT_SIZE_PX * (0.85f + Random.nextFloat() * 0.3f)
-                coords.touchMajor = contact
-                coords.touchMinor = contact
-                coords.toolMajor = contact
-                coords.toolMinor = contact
+                applyContact(coords, contactDrift.onDown(CONTACT_SIZE_PX))
             } else {
                 coords.pressure = 1.0f
                 coords.size = 1.0f
@@ -116,6 +141,8 @@ class EventManagerImpl : EventManager {
         coordsArray[index].also { coords ->
             coords.x = x
             coords.y = y
+            // 按压期间的压力/接触面积持续微动，而不是 DOWN 之后整段恒定。
+            if (humanizeContact) applyContact(coords, contactDrift.onMove())
         }
         return true
     }
@@ -135,8 +162,11 @@ class EventManagerImpl : EventManager {
         pointerIndexMap.delete(id)
         physicalIds.release(id)
         activePointerCount--
-        if (activePointerCount == 0)
+        if (activePointerCount == 0) {
             gestureDownTime = 0L
+            lastHistoryTime = 0L
+            touchClock.endGesture()
+        }
         return removedIndex
     }
 
@@ -148,10 +178,12 @@ class EventManagerImpl : EventManager {
         // it the maxPointers-sized arrays is equivalent but avoids two fresh
         // allocations on every MOVE event of a mouse-aim gesture (GC churn on
         // the hottest injection path).
-        return MotionEvent.obtain(
-            gestureDownTime,
-            SystemClock.uptimeMillis(),
-            sanitizeAction(action),
+        val sanitized = sanitizeAction(action)
+        val stamp = touchClock.stamp(SystemClock.uptimeMillis())
+        val event = MotionEvent.obtain(
+            stamp.downTimeMs,
+            stamp.eventTimeMs,
+            sanitized,
             activePointerCount,
             propsArray,
             coordsArray,
@@ -159,11 +191,69 @@ class EventManagerImpl : EventManager {
             0,
             1f,
             1f,
-            Display.DEFAULT_DISPLAY,
+            // 真实触摸屏的 deviceId，而不是 0：device 与 source 的对应关系
+            // 重新成立，getDevice() 不再返回 null。
+            deviceIdProvider(),
             0,
             InputDevice.SOURCE_TOUCHSCREEN,
             0
         )
+        if ((sanitized and MotionEvent.ACTION_MASK) == MotionEvent.ACTION_MOVE) {
+            appendHistoricalSamples(event, stamp)
+        }
+        rememberPositions()
+        return event
+    }
+
+    /**
+     * 给 MOVE 事件补历史上报点。
+     *
+     * 真实触摸面板按 4–8ms 的周期上报，一帧里通常携带 1–3 个中间采样，输入系统
+     * 把它们打包成同一个 MotionEvent 的 historical samples。合成事件如果每帧只有
+     * 一个落点、`getHistoricalSize()` 恒为 0，就是一条不需要任何模型就能读出来的
+     * 特征。这里把上一帧到当前帧之间的位移线性拆成 1–3 个中间点，时间戳按上报周期
+     * 倒推，保证落在 (downTime, eventTime) 内且严格递增。
+     */
+    private fun appendHistoricalSamples(event: MotionEvent, stamp: TouchStamp) {
+        if (!SYNTHETIC_HISTORY_ENABLED || activePointerCount <= 0) return
+        val span = stamp.eventTimeMs - stamp.downTimeMs
+        if (span < HISTORY_MIN_SPAN_MS) return
+        val floor = maxOf(stamp.downTimeMs, lastHistoryTime)
+        val times = ArrayList<Long>(HISTORY_MAX_POINTS)
+        var cursor = stamp.eventTimeMs - HISTORY_STEP_MS
+        while (cursor > floor && times.size < HISTORY_MAX_POINTS) {
+            times.add(cursor)
+            cursor -= HISTORY_STEP_MS
+        }
+        if (times.isEmpty()) return
+        times.reverse()
+        val coords = Array(activePointerCount) { MotionEvent.PointerCoords() }
+        for (time in times) {
+            val fraction = ((time - stamp.downTimeMs).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+            for (i in 0 until activePointerCount) {
+                coords[i].copyFrom(coordsArray[i])
+                coords[i].x = prevX[i] + (coordsArray[i].x - prevX[i]) * fraction
+                coords[i].y = prevY[i] + (coordsArray[i].y - prevY[i]) * fraction
+            }
+            event.addBatch(time, coords, 0)
+        }
+        lastHistoryTime = times.last()
+    }
+
+    private fun rememberPositions() {
+        for (i in 0 until activePointerCount) {
+            prevX[i] = coordsArray[i].x
+            prevY[i] = coordsArray[i].y
+        }
+    }
+
+    private fun applyContact(coords: MotionEvent.PointerCoords, sample: ContactSample) {
+        coords.pressure = sample.pressure
+        coords.size = sample.size
+        coords.touchMajor = sample.touchMajor
+        coords.touchMinor = sample.touchMinor
+        coords.toolMajor = sample.toolMajor
+        coords.toolMinor = sample.toolMinor
     }
 
     /**
@@ -189,6 +279,7 @@ class EventManagerImpl : EventManager {
         coordsArray[index].also { coords ->
             coords.x += offset.x
             coords.y += offset.y
+            if (humanizeContact) applyContact(coords, contactDrift.onMove())
         }
         return true
     }
@@ -223,6 +314,8 @@ class EventManagerImpl : EventManager {
         physicalIds.clear()
         activePointerCount = 0
         gestureDownTime = 0L
+        lastHistoryTime = 0L
+        touchClock.endGesture()
         return true
     }
 }

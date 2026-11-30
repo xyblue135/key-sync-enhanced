@@ -1,5 +1,8 @@
 <resources>
     <string name="app_name">键位同步</string>
+    <!-- 悬浮窗 title：会出现在 dumpsys window / 无障碍窗口列表里，用中性描述，
+         不要写成包名或产品名。 -->
+    <string name="overlay_window_title">输入辅助</string>
 
     <!-- 加号菜单：4 个分组 -->
     <string name="section_movement">移动</string>
@@ -224,7 +227,7 @@
 
     <!-- 通知栏：唯一的常驻控制面 -->
     <string name="notification_channel_overlay">按键悬浮窗</string>
-    <string name="notification_channel_overlay_desc">显示 KeySync 运行状态与控制入口</string>
+    <string name="notification_channel_overlay_desc">显示运行状态与控制入口</string>
     <string name="notification_text_overlay_running">控制面板已就绪 · 点此进入设置</string>
     <string name="notification_text_paused">已暂停映射 · 不拦截触控，可正常打字</string>
 

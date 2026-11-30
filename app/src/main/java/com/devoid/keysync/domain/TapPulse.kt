@@ -1,5 +1,6 @@
 package com.devoid.keysync.domain
 
+import com.devoid.keysync.domain.injection.IntervalSampler
 import kotlin.random.Random
 
 /**
@@ -45,7 +46,11 @@ internal class TapPulse(
     fun reset() { pending.clear() }
 }
 
-/** 点击按住时长：多数落在 50–85ms，约 15% 为 85–125ms，形成真实的长尾。 */
-internal fun sampleTapHoldDuration(): Long =
-    if (Random.nextFloat() < 0.15f) Random.nextLong(85L, 126L)
-    else Random.nextLong(50L, 86L)
+/**
+ * 点击按住时长：对数正态采样（中位数 62ms，长尾到 125ms，下限 50ms）。
+ *
+ * 旧实现是均匀分布在 50–86ms 上加 15% 的长尾，直方图是平的；真人按键时长
+ * 在对数尺度上更接近正态，中位数附近密集、两侧有尾。两者观感相同，
+ * 统计形状不同，见 [IntervalSampler]。
+ */
+internal fun sampleTapHoldDuration(): Long = IntervalSampler.tapHoldMs(Random)

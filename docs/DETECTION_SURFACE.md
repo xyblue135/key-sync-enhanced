@@ -1,0 +1,86 @@
+# 检测面清单（DETECTION SURFACE）
+
+本文列出反作弊在**应用层**能读到的信号，以及每一类信号在本仓库里的现状、代码位置和验证方法。
+所有结论都以「应用进程能合法读到的数据」为界：不讨论内核、系统服务侧或引擎私有埋点。
+
+配套工具：`app/src/debug/java/com/devoid/keysync/debug/EventProbeActivity.kt`（debug 包内，「事件探针」图标）。
+
+---
+
+## 1. 事件字段
+
+| # | 字段 | 反作弊怎么读 | 3.9 及以前 | 4.0 | 代码位置 |
+| --- | --- | --- | --- | --- | --- |
+| 1.1 | `deviceId` / `getDevice()` | 对比 `InputDevice.getDevice(id)`，注入事件拿不到设备对象 | 恒 0，`getDevice(0) == null` | 真实触摸屏 id，`getDevice()` 非 null | `injection/TouchDeviceResolver.kt`、`EventManagerImpl.createMotionEvent` |
+| 1.2 | `eventTime` 延迟 | `SystemClock.uptimeMillis() - event.getEventTime()`，真实值 6–25ms | 0–2ms 常数 | 对数正态，中位数 13ms，4–45ms，手势内游走且严格递增 | `injection/TouchRealism.kt` `TouchClock` |
+| 1.3 | `getHistoricalSize()` | 真实面板每帧 1–3 个中间采样 | 恒 0 | MOVE 补 1–3 个，时间戳落在 `(downTime, eventTime)` | `EventManagerImpl.appendHistoricalSamples` |
+| 1.4 | `pressure / size / touchMajor` | 分布形状与相关性 | DOWN 采样一次，整段恒定 | 按压内随机游走，压力—面积相关，`major > minor` | `injection/TouchRealism.kt` `ContactDrift` |
+| 1.5 | `getSource()` / `getToolType()` | 混合输入源（笔、鼠标、触摸） | 恒 `SOURCE_TOUCHSCREEN` + `FINGER` | 未改（见 §4） | `EventManagerImpl.createMotionEvent` |
+| 1.6 | `downTime` 语义 | 同一手势内必须一致 | 正确 | 正确，且与 `eventTime` 的差值固定为采集延迟 | `EventManagerImpl` |
+| 1.7 | 事件时间序列 | 等间隔、零抖动 | 由注入节奏决定 | 未改（注入延迟由调用方决定） | `EventInjectorImpl` |
+
+## 2. 行为字段
+
+| # | 字段 | 反作弊怎么读 | 3.9 及以前 | 4.0 | 代码位置 |
+| --- | --- | --- | --- | --- | --- |
+| 2.1 | 按键落点方差 | 同一按钮多次按压的散布 | 每次独立二维高斯，方差接近理论上限 | 稳定锚点 + Rayleigh 抖动，锚点按 2% 安全半径游走 | `EventHandler.jitterOffset` / `LandingAnchor` |
+| 2.2 | 按住时长分布 | 点击 down→up 间隔直方图 | 分段均匀 | 对数正态（中位数 62ms，长尾到 125ms） | `injection/IntervalSampler.tapHoldMs` |
+| 2.3 | 宏节奏 | 固定间隔、固定长尾 | 均匀 + 用户抖动区间 | 对数正态按住时长；间隔仍由用户配置决定 | `ClickMacroRunner.sampleMacroHoldDuration` |
+| 2.4 | 摇杆轨迹 | 直线/圆弧/抖动幅度 | 贝塞尔 + 乱线路径 + 慢速摆动 | 未改 | `EventHandler` / `JoystickMotion` / `WasdScribblePath` |
+| 2.5 | 空闲行为 | 长时间零输入后突然高频 | 由用户行为决定 | 未改 | — |
+
+## 3. 环境指纹
+
+| # | 信号 | 反作弊怎么读 | 现状 | 备注 |
+| --- | --- | --- | --- | --- |
+| 3.1 | 悬浮窗 | `FLAG_WINDOW_IS_OBSCURED` / 窗口层枚举 | `TYPE_APPLICATION_OVERLAY` + `MATCH_PARENT` 全屏；播放态 `FLAG_NOT_TOUCHABLE` | 拆小窗需要真机验证（见 §4） |
+| 3.2 | 窗口 title | `dumpsys window` / 无障碍窗口列表 | 4.0 改为中性描述 `overlay_window_title` | `FloatingBubbleService.init()` |
+| 3.3 | 前台服务 | `specialUse` subtype 文案 | 4.0 改为中文中性描述 | `AndroidManifest.xml` |
+| 3.4 | 包名 / 标签 | `getInstalledPackages` 与黑名单比对 | `com.devoid.keysync`、标签「键位同步」 | 4.0 未改：改包名会破坏覆盖安装链路，属于发版决策 |
+| 3.5 | 权限组合 | `QUERY_ALL_PACKAGES` + 悬浮窗 + 安装 APK | 全在 | `QUERY_ALL_PACKAGES` 是游戏列表功能依赖 |
+| 3.6 | Shizuku / ADB | `Settings.Global.ADB_ENABLED`、`moe.shizuku.privileged.api` 可见性 | Shizuku 为本产品前提 | 见 README §8.0 / §8.1.3 |
+| 3.7 | 悬浮窗之外的窗口 | 焦点抢占、指针捕获 | 播放态 `requestFocus()` + `requestPointerCapture()` | 编辑态才可触摸 |
+
+## 4. 已知未解决项
+
+1. **投递通道**：事件仍经 `system_server` 的 `IInputManager.injectInputEvent`，输入派发器侧保留注入记录。应用层读不到，只能通过 §1 的字段侧信道推断——所以 §1 的改造是这个形态下能做到的上限。
+2. **输入源单一**：`getSource()` / `getToolType()` 恒为触摸屏 + 手指，不模拟笔/鼠标混合来源。
+3. **多指相关**：多指同时按下时共用同一组 `ContactDrift` 状态，接触参数相关性偏高。
+4. **全屏单窗**：拆成「仅覆盖按键包围盒」的小窗需要真机验证坐标原点、拖拽边界和编辑态，未验证前不动。
+5. **包名与签名**：属于发版身份策略，不是代码缺陷；要换就是一次「新包名 + 新签名」的迁移，会切断覆盖安装。
+
+## 5. 验证方法
+
+### 5.1 事件探针（推荐）
+
+1. `./gradlew :app:assembleDebug`，安装 `app-debug.apk`；
+2. 打开「事件探针」，先用手指在屏幕上划几下，记下基准行；再用悬浮窗映射按键注入，对比同样的字段；
+3. 「导出汇总」输出：
+   - `eventTime 延迟区间`：手指应落在 6–25ms，注入改造后应落在 4–45ms 且有波动；
+   - `平均历史点`：手指 ≥ 1，注入改造后 ≥ 1；
+   - `devName`：改造后不再是 `null`。
+
+### 5.2 adb 侧快照
+
+```bash
+adb shell dumpsys input | grep -A3 "Touch"        # 设备清单与 id
+adb shell dumpsys window windows | grep -iE "overlay|输入辅助"  # 窗口 title 与层级
+adb shell dumpsys activity services com.devoid.keysync          # 前台服务与 subtype
+```
+
+### 5.3 回归门槛
+
+改动 §1 任一项后，至少跑：
+
+```bash
+./gradlew :app:testDebugUnitTest    # TouchRealismTest 会先失败
+./gradlew :app:assembleDebug        # 探针可用
+```
+
+`TouchRealismTest` 锁的是分布形状而不是具体数值：任何一项退回固定值或均匀随机，用例都会失败。
+
+---
+
+## 6. 路线边界
+
+本产品**不使用 root**（README §8.0）。上面 §1.1–§1.4 的改造是「让应用填的字段看起来像硬件填的」；root 路线的 `/dev/uinput` 虚拟触摸屏是「让字段根本由内核填」。两者不是同一个量级，但后者与本产品的安装门槛、可回滚性和系统完整性约束冲突，因此不在代码范围内。详见 README §8.1.3。

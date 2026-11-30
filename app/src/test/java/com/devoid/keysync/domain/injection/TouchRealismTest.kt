@@ -1,0 +1,150 @@
+package com.devoid.keysync.domain.injection
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.sqrt
+import kotlin.random.Random
+
+/**
+ * 真实感模型的分布约束。
+ *
+ * 这些用例锁的是"形状"而不是具体数值：注入事件的时间戳、触点参数、落点
+ * 一旦退回固定值或均匀随机，统计特征就会重新变得可分，测试应当先失败。
+ */
+class TouchRealismTest {
+
+    @Test fun downEventHasEqualDownAndEventTime() {
+        val clock = TouchClock(random = Random(7))
+        val down = clock.startGesture(10_000L)
+        val stamp = clock.stamp(10_000L)
+        assertEquals(down, stamp.downTimeMs)
+        assertEquals(down, stamp.eventTimeMs)
+    }
+
+    @Test fun injectedEventTimeLagsTheCallByAHumanLatency() {
+        val clock = TouchClock(random = Random(11))
+        clock.startGesture(50_000L)
+        val latencies = (1..200).map {
+            val now = 50_000L + it * 8L
+            val stamp = clock.stamp(now)
+            now - stamp.eventTimeMs
+        }
+        assertTrue(latencies.all { it in 0L..60L })
+        // 固定 0ms 是旧实现的指纹；至少要有明显分布。
+        assertTrue(latencies.toSet().size > 3)
+        assertTrue(latencies.average() > 2.0)
+    }
+
+    @Test fun eventTimeNeverGoesBackwardsInAGesture() {
+        val clock = TouchClock(random = Random(13))
+        clock.startGesture(1_000L)
+        var previous = Long.MIN_VALUE
+        repeat(400) { index ->
+            val stamp = clock.stamp(1_000L + index * 4L)
+            assertTrue("eventTime 倒退: ${stamp.eventTimeMs} < $previous", stamp.eventTimeMs >= previous)
+            assertTrue("eventTime 超前: ${stamp.eventTimeMs} > now", stamp.eventTimeMs <= 1_000L + index * 4L)
+            previous = stamp.eventTimeMs
+        }
+    }
+
+    @Test fun newGestureGetsAFreshDownTime() {
+        val clock = TouchClock(random = Random(17))
+        val first = clock.startGesture(2_000L)
+        clock.endGesture()
+        val second = clock.startGesture(9_000L)
+        assertTrue(second > first)
+        val stamp = clock.stamp(9_000L)
+        assertEquals(second, stamp.eventTimeMs)
+    }
+
+    @Test fun contactGeometryDriftsAndStaysPhysical() {
+        val drift = ContactDrift(Random(23))
+        val down = drift.onDown(baseContactPx = 24f)
+        assertTrue(down.pressure in 0.80f..1.0f)
+        assertTrue(down.size in 0.84f..1.0f)
+        assertTrue(down.touchMajor in 12f..48f)
+        // 接触椭圆不能退化成正方形。
+        assertTrue(down.touchMajor > down.touchMinor)
+
+        val samples = (1..120).map { drift.onMove() }
+        assertTrue(samples.all { it.pressure in 0.55f..1f })
+        assertTrue(samples.all { it.size in 0.62f..1f })
+        assertTrue(samples.all { it.touchMajor in 12f..48f })
+        // 旧实现整段手势压力恒定（1.0f）。这里必须持续变化。
+        assertTrue(samples.map { it.pressure }.toSet().size > 5)
+        assertTrue(samples.map { it.touchMajor }.toSet().size > 5)
+    }
+
+    @Test fun landingPointsClusterAroundAStableAnchor() {
+        val anchor = LandingAnchor(Random(29))
+        val radius = 30f
+        val points = (1..300).map { anchor.offset(key = 1, maxRadius = radius) }
+        assertTrue(points.all { sqrt(it.x * it.x + it.y * it.y) <= radius + 0.01f })
+
+        // 真人重复按同一按钮：落点方差远小于"每次均匀撒满按钮"。
+        val meanX = points.map { it.x }.average()
+        val meanY = points.map { it.y }.average()
+        val variance = points.sumOf { (it.x - meanX) * (it.x - meanX) + (it.y - meanY) * (it.y - meanY) } / points.size
+        val uniformVariance = radius * radius / 2f
+        assertTrue("落点方差 $variance 未低于均匀采样 $uniformVariance", variance < uniformVariance * 0.5f)
+    }
+
+    @Test fun differentKeysGetIndependentAnchors() {
+        val anchor = LandingAnchor(Random(31))
+        val a = (1..80).map { anchor.offset(1, 30f) }
+        val b = (1..80).map { anchor.offset(2, 30f) }
+        val dx = a.map { it.x }.average() - b.map { it.x }.average()
+        val dy = a.map { it.y }.average() - b.map { it.y }.average()
+        // 两个按钮的锚点不应重合到同一个点（概率上几乎不会）。
+        assertTrue(sqrt(dx * dx + dy * dy) > 0.5)
+    }
+
+    @Test fun zeroRadiusProducesNoOffset() {
+        assertEquals(0f, LandingAnchor(Random(37)).offset(1, 0f).x, 0f)
+    }
+
+    @Test fun intervalSamplerStaysInsideWindowAndIsNotUniform() {
+        val random = Random(41)
+        val samples = (1..400).map { IntervalSampler.logNormalMs(62.0, 0.22, 50L, 125L, random) }
+        assertTrue(samples.all { it in 50L..125L })
+        val buckets = samples.groupingBy { (it - 50) / 15 }.eachCount()
+        // 均匀分布下每个桶应当接近 400/5；对数正态明显偏向前段。
+        assertTrue("分布未体现对数正态形状: $buckets", (buckets[0] ?: 0) > (buckets[4] ?: 0) * 2)
+    }
+
+    @Test fun tapAndMacroHoldRespectTheirHumanRanges() {
+        val taps = (1..200).map { IntervalSampler.tapHoldMs() }
+        assertTrue(taps.all { it in 50L..125L })
+        assertTrue(taps.toSet().size > 5)
+
+        val macroHolds = (1..200).map { IntervalSampler.macroHoldMs() }
+        assertTrue(macroHolds.all { it in 45L..95L })
+        assertTrue(macroHolds.toSet().size > 5)
+    }
+
+    @Test fun touchscreenSelectionPrefersRealDevice() {
+        val devices = listOf(
+            DeviceSnapshot(id = 3, sources = 0x00000004, isVirtual = false, name = "gpio-keys"),
+            DeviceSnapshot(id = 5, sources = 0x00001002, isVirtual = true, name = "virtual-touch"),
+            DeviceSnapshot(id = 9, sources = 0x00001002, isVirtual = false, name = "touchscreen"),
+        )
+        assertEquals(9, TouchDeviceResolver.selectTouchscreen(devices))
+    }
+
+    @Test fun touchscreenSelectionFallsBackToVirtualThenZero() {
+        assertEquals(
+            5,
+            TouchDeviceResolver.selectTouchscreen(
+                listOf(DeviceSnapshot(id = 5, sources = 0x00001002, isVirtual = true)),
+            ),
+        )
+        assertEquals(0, TouchDeviceResolver.selectTouchscreen(emptyList()))
+        assertEquals(
+            0,
+            TouchDeviceResolver.selectTouchscreen(
+                listOf(DeviceSnapshot(id = 2, sources = 0x00000001, isVirtual = false)),
+            ),
+        )
+    }
+}

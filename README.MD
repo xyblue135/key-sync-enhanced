@@ -525,34 +525,92 @@ DataStore 文件名为 `app_configurations`，键定义集中在 `DataStoreManag
 
 ## 8. 检测风险与使用边界（重要）
 
-本项目是外设模拟 / 输入注入工具，**不做任何「防检测」承诺**。以下是产物最容易被识别的点，按可检测性从高到低排列。
+本项目是外设模拟 / 输入注入工具。下面按「反作弊实际能读到什么」逐条说明现状、4.0 已经改掉了什么、还剩什么，以及为什么还有一层是这个产品形态本身带来的。
 
-### 8.1 注入事件不是真实触摸
+### 8.0 本产品不考虑 root
 
-- 所有触点都由 Shizuku 经系统输入派发器注入，事件带系统注入来源 / 标记，缺少真实触摸屏的设备身份与硬件时间戳特征。
-- 虽然补了 `touchMajor / touchMinor / toolMajor / toolMinor`，但压力、接触面积、扫描抖动是恒定值或程序生成的；真实手指每个点都不一样。
-- 拟人化只改变轨迹和间隔，**不能伪造硬件级特征**。
+**路线约束（4.0 起写进契约）**：本项目只使用 **Shizuku（ADB 级权限）** 注入输入，不要求 root、不需要 Magisk / KernelSU、不加载内核模块、不对 `system_server` 或游戏进程做任何 hook。所有 release 包在未 root 的设备上必须完整可用。
 
-### 8.2 悬浮窗与授权组合
+这样定的原因不是能力不够，而是这四条工程约束：
+
+1. **安装门槛**：Shizuku 只需要一次 ADB 授权，重启后由系统自动拉起；root 需要解锁 BL + 刷入 Magisk，对绝大多数用户不可行。
+2. **可回滚**：注入层只碰 `IInputManager.injectInputEvent` 这一个公开 binder 接口，出问题断开 Shizuku 授权即可恢复原状；root 方案一旦写错 `uinput` 设备参数，触摸屏可能整体失效，只能靠 fastboot 救。
+3. **系统完整性**：root 会改变 SELinux 状态、`ro.*` 属性、`/system` 校验与 SafetyNet/Play Integrity 结果，这些改动的副作用会扩散到支付、银行、OTA 等与本产品无关的场景。
+4. **维护成本**：`uinput` 需要自己实现多点触控协议 B（slot / `SYN_REPORT` / 压力曲线），并且要和真实触摸屏共存；每台设备的触控面板参数都不同，等于给每个机型维护一份驱动。
+
+因此本仓库**不提供**、也不计划提供 root 方案。需要更强隐藏能力时，请把本节的 8.1.3 当作「这条路能走多远」的说明，而不是待办项。
+
+### 8.1 注入事件的真实感
+
+反作弊能直接读到的字段只有几个：`getDeviceId()` / `getDevice()`、`getSource()`、`eventTime` 与 `SystemClock.uptimeMillis()` 的差、`getHistoricalSize()`、`pressure / size / touchMajor` 的分布、以及事件的时序形状。4.0 对这几个字段做了逐项处理。
+
+| 字段 | 3.9 及以前 | 4.0 |
+| --- | --- | --- |
+| `deviceId` | 恒为 0，`InputDevice.getDevice(0)` 返回 null | 取真实触摸屏 id（`InputDevice.getDeviceIds()` 枚举，优先非 virtual 的 `SOURCE_TOUCHSCREEN`），`getDevice()` 不再为 null |
+| `eventTime` | 等于注入瞬间，延迟 0–2ms | 按对数正态反推采集延迟，中位数 13ms、区间 4–45ms，手势内小幅游走并保证严格递增 |
+| `getHistoricalSize()` | 恒为 0 | MOVE 事件按 4ms 上报周期补 1–3 个中间采样，时间戳落在 (downTime, eventTime) 内 |
+| `pressure / size / touchMajor` | DOWN 采样一次后整段手势恒定 | 按压内随机游走，且压力与接触面积相关、`touchMajor > touchMinor` |
+| 按键落点分布 | 每次按压独立二维高斯（帧间方差 ≈ 均匀采样） | 每个按钮一个稳定锚点 + Rayleigh 抖动，锚点按 2% 安全半径缓慢游走 |
+| 点击 / 宏按住时长 | 分段均匀分布 | 对数正态（中位数 62ms / 55ms，保留长尾） |
+
+实现集中在 `domain/injection/`：
+
+- `TouchRealism.kt`：`TouchClock`（时间戳）、`ContactDrift`（触点几何）、`LandingAnchor`（落点锚定）、`IntervalSampler`（间隔分布）。纯 Kotlin，随机源可注入，`TouchRealismTest` 逐个约束分布形状。
+- `TouchDeviceResolver.kt`：真实触摸屏 deviceId 解析，选择规则是纯函数，可单测。
+
+**仍然存在、且 4.0 没有解决的字段**：
+
+- 事件仍然经 `system_server` 的 `injectInputEvent` 投递，输入派发器侧能看到这条注入记录；应用层读不到，引擎侧只能通过上面这些字段侧信道推断。
+- `getSource()` 恒为 `SOURCE_TOUCHSCREEN`，`getToolType()` 恒为 `FINGER`——真实设备若接了手写笔/鼠标会有混合来源，这里没有模拟。
+- 多指手势里副触点的 `downTime` 与主触点一致（正确行为），但副触点的接触参数复用了同一组漂移状态，多指同时按下时相关性偏高。
+
+### 8.1.1 悬浮窗与授权组合
 
 - `SYSTEM_ALERT_WINDOW` + 前台服务 + Shizuku / ADB 授权，是很多游戏和反作弊会主动枚举的信号。
-- 部分游戏直接禁止悬浮窗或检测 overlay，被看到就可能判定违规。
+- 悬浮窗是 `TYPE_APPLICATION_OVERLAY + MATCH_PARENT` 全屏铺满。播放态虽然是 `FLAG_NOT_TOUCHABLE`（触摸穿透给游戏），但窗口本身仍然存在；4.0 把窗口 `title` 从默认的包名换成了中性描述（`overlay_window_title`），前台服务 subtype 文案也去掉了英文技术描述。
+- **还没做**：把全屏单窗拆成「仅覆盖按键包围盒」的小窗。这件事必须真机验证（坐标原点、`getLocationOnScreen`、拖拽边界、编辑态都能被它带偏），没有验证前不动。
 
-### 8.3 行为特征
+### 8.1.2 行为特征
 
-- 宏的固定间隔、轨迹过于规整、长时间零抖动、重复节奏一致；拟人化能降低规律性，但无法消除。
+- 4.0 把「每次重新撒点」改成了锚点模型：同一按钮的落点方差明显下降、随时间缓慢漂移，接近真人重复按键的形态。
+- 宏的节奏、WASD 换向曲线、开火连点这些仍然是程序生成的。拟人化能降低规律性，但消除不了。
 - 高回报率鼠标在注入端会降采样（保留总位移、丢弃中间采样点），极端情况下轨迹采样率与真实触摸不同。
 
-### 8.4 安装包与权限面
+### 8.1.3 root 为什么能做得更好（技术说明，非本产品路线）
+
+这一节只解释边界，不代表代码里有对应实现。
+
+1. **换掉投递通道**：用 `/dev/uinput` 建一个虚拟触摸屏，事件从 `EventReader` → `InputReader` 进入系统，和真实面板走同一条路径。`deviceId` 是真实存在的 `/dev/input/eventX`，时间戳由内核 `input_event` 打，`getHistoricalSize()` 由 `InputReader` 的批处理自然产生——上面 8.1 表格里所有「人工填字段」的问题一次性消失，因为字段不再由应用填。
+2. **设备身份一致**：虚拟设备可以声明与真实面板相同的 `name`、`ABS_MT_*` 范围、报告速率和 `INPUT_PROP_DIRECT`，`InputDevice` 枚举里看不出多出来一个「奇怪设备」；配合运行时临时屏蔽真实屏节点，还能避免「两个触摸源同时出现」这种更明显的破绽。
+3. **环境侧收口**：root 下可以不用 ADB 常驻（`su -c` 起服务），`adbd` / `init.svc.adbd` / `Settings.Global.ADB_ENABLED` 这些信号可以真正关掉；Magisk DenyList / Shamiko 能把 root 痕迹和本应用包名从目标进程的可见范围里摘掉。这些是 Shizuku 路线做不到的部分——Shizuku 的存在前提就是那条 adb 通道。
+4. **代价同样真实**：需要解锁 BL；写错 `uinput` 参数会让触摸屏整体失效；SELinux 与 Play Integrity 状态被永久改变；每个机型要单独校准面板参数；系统 OTA 后可能全部失效。这就是 8.0 把它排除在路线之外的原因。
+
+一句话总结：**Shizuku 路线能做到「事件字段看起来像真的」，root 路线才能做到「事件根本就是真的」。** 本产品选择前者。
+
+### 8.2 安装包与权限面
 
 - 侧载 APK（非应用商店）+ `REQUEST_INSTALL_PACKAGES` + 悬浮窗 + `QUERY_ALL_PACKAGES`（读取已安装应用用于选游戏），会被部分安全软件标为高风险；这是权限组合导致的，不等同于恶意代码。
+- `QUERY_ALL_PACKAGES` 目前是功能依赖（游戏列表需要它），改成手填包名才能去掉，暂不调整。
 - 应用内更新从 GitHub Release 下载 APK。Android 安装器会校验签名，不同签名的包无法覆盖已安装应用；但仓库账号若被入侵并发布新版本，仍有供应链风险。建议只从本仓库 Release 下载，并核对版本号与文件大小。
 
-### 8.5 使用边界
+### 8.3 使用边界
 
 - 多数竞技游戏的用户协议把键鼠映射、宏、自动点击视为外设模拟或作弊；被检测可能导致警告、回滚成绩或封号，风险由使用者承担。
 - 不建议在排位、比赛、带内核反作弊的游戏里使用；不要用宏做自动压枪、连发这类明显非人类的操作。
-- 本项目不读写游戏内存、不修改游戏文件、不注入游戏进程，只做系统级触摸注入；这不会让它「不可检测」。
+- 本项目不读写游戏内存、不修改游戏文件、不注入游戏进程，只做系统级触摸注入；8.1 的改造只改变事件字段的统计形状，不会让它「不可检测」。
+
+### 8.4 自测手段：事件探针（debug 构建）
+
+`app/src/debug/java/com/devoid/keysync/debug/EventProbeActivity.kt` 是一个只在 debug 包里的采集器：全屏接管触摸，把每条事件的 `source / deviceId / 设备名 / toolType / 历史采样数 / eventTime 延迟 / downTime 差值 / 压力 / 接触尺寸 / 遮挡标记` 打印出来，并给出汇总。
+
+用法：
+
+1. 装 `app-debug.apk`，从桌面图标「事件探针」进入；
+2. 先用**手指**在屏幕上划几下，记下基准（latency 6–25ms、`hist ≥ 1`、设备名非 null）；
+3. 再开悬浮窗用**映射按键**注入，对比同样字段；
+4. 「导出汇总」得到的文本就是这一版改动的对照基线，换来换去时可以直接比。
+
+release 包不包含这个 Activity（只在 debug 源集与 `app/src/debug/AndroidManifest.xml` 里声明）。
 
 ---
 

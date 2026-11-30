@@ -55,7 +55,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Overlay input injection for keyboard mapping" />
+                android:value="运行状态与按键布局悬浮显示" />
         </service>
     </application>
 

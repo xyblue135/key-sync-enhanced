@@ -79,7 +79,6 @@ internal class ClickMacroRunner(
     }
 }
 
-/** 宏点击按住时长：多数 45–75ms，约 15% 为 75–95ms。 */
+/** 宏点击按住时长：对数正态采样，中位数 55ms，范围 45–95ms。 */
 internal fun sampleMacroHoldDuration(): Long =
-    if (kotlin.random.Random.nextFloat() < 0.15f) kotlin.random.Random.nextLong(75L, 96L)
-    else kotlin.random.Random.nextLong(45L, 76L)
+    com.devoid.keysync.domain.injection.IntervalSampler.macroHoldMs()

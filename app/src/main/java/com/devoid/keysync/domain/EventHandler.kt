@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.nativeKeyCode
+import com.devoid.keysync.domain.injection.LandingAnchor
 import com.devoid.keysync.model.AreaMath
 import com.devoid.keysync.model.ClickMacro
 import com.devoid.keysync.model.AppConfig
@@ -35,7 +36,7 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.ln
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -471,23 +472,37 @@ class EventHandler(
     private val keyJitterJobs = HashMap<Int, Job>(16)
 
     /**
+     * 按键落点锚点。
+     *
+     * 同一个按钮的多次按压不再各自独立撒点，而是围绕一个"手感锚点"聚集，锚点
+     * 本身随按压次数缓慢游走。真人重复按同一个按钮时落点方差很小，旧实现每次
+     * 重新采样二维高斯，帧间方差反而比真人大的多——统计上更像机器。
+     */
+    private val landingAnchor = LandingAnchor()
+
+    /**
      * 拟人化抖动偏移（px）。
      *
      * 范围按按钮自身尺寸限制：最多偏到直径的 18%（半径的 36%），保证落点仍在
      * 按钮判定区内，不会因为全局调大而「按空」。
      *
-     * 分布用二维高斯（Rayleigh 半径）：多数落点靠近中心，但保留长尾，
-     * 偶尔会偏得比较远——比均匀圆盘更像真人，也不会每次都落在同一圈上。
+     * 分布为「稳定锚点 + Rayleigh 抖动」：多数落点贴近锚点，锚点每次按压最多
+     * 游走安全半径的 18%，整体不超出安全半径。
      */
     private fun jitterOffset(map: KeyMap): Offset {
         val maxRadius = keyJitterMaxRadius(map)
         if (maxRadius <= 0f) return Offset.Zero
-        // Rayleigh：σ = 0.45R，均值约 0.56R，约 10% 的点会贴到最大半径。
-        val sigma = maxRadius * 0.45f
-        val u = Random.nextFloat().coerceAtLeast(1e-4f)
-        val r = (sigma * sqrt(-2f * ln(u))).coerceAtMost(maxRadius)
-        val angle = Random.nextFloat() * (2 * Math.PI).toFloat()
-        return Offset(r * cos(angle), r * sin(angle))
+        return landingAnchor.offset(anchorKey(map), maxRadius)
+    }
+
+    /** 按钮身份键：位置在布局内稳定，用它区分不同按钮的手感锚点。 */
+    private fun anchorKey(map: KeyMap): Int {
+        var hash = map.type.ordinal * 31
+        hash = hash * 31 + map.position.x.roundToInt()
+        hash = hash * 31 + map.position.y.roundToInt()
+        hash = hash * 31 + (map.end?.x?.roundToInt() ?: 0)
+        hash = hash * 31 + (map.end?.y?.roundToInt() ?: 0)
+        return hash
     }
 
     /** 按钮允许的最大随机半径：优先按实际像素尺寸，未知时退回 8px。 */
