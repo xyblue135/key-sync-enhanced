@@ -13,7 +13,12 @@ interface EventInjector {
     }
     fun releaseGesture(pointerID: Int)
     fun injectPointer(pointerID: Int,o1: Offset,o2: Offset)
-    fun injectPointer(pointerID: Int,position: Offset)
+    /**
+     * 按下触点。[scripted] = true 表示这条触点由用户显式配置的宏/序列驱动，
+     * 注入节奏只受面板物理最小间隔约束，不叠加人手抬落间隔（否则会把用户
+     * 配好的连点速度拉长）。普通按键保持默认 false。
+     */
+    fun injectPointer(pointerID: Int, position: Offset, scripted: Boolean = false)
     fun updatePointerPosition(pointerID: Int, position:Offset)
     /**
      * 摇杆类绝对目标：带代次。执行时若该触点已经有更新的一代，这条 MOVE 直接丢弃，
@@ -29,6 +34,7 @@ interface EventInjector {
     /** 拟人化：控制触点压力/接触面积是否随机（关闭时保持固定值）。 */
     fun setHumanizeContact(enabled: Boolean)
     fun clear()
-    fun releasePointer(pointerID: Int)
+    /** 松开触点；[scripted] 语义同 [injectPointer]。 */
+    fun releasePointer(pointerID: Int, scripted: Boolean = false)
     suspend fun injected(pointerID: Int):Boolean
 }

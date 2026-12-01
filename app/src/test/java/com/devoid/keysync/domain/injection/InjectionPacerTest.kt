@@ -96,4 +96,37 @@ class InjectionPacerTest {
         assertTrue(gaps.all { it in 18L..48L })
         assertTrue(gaps.toSet().size > 3)
     }
+
+    @Test fun scriptedPointersSkipTheHumanLiftGap() {
+        val pacer = InjectionPacer(Random(31))
+        val at = 70_000L
+        pacer.waitFor(pointerId = 9, kind = EventKind.UP, nowMs = at, scripted = true)
+        // 宏把间隔配成 10ms：脚本触点必须按 10ms 走，不能被拉到 18–48ms。
+        val wait = pacer.waitFor(pointerId = 9, kind = EventKind.DOWN, nowMs = at + 10L, scripted = true)
+        assertEquals(0L, wait)
+
+        // 同样的时序换成普通按键，就必须等满人手抬落间隔。
+        val manual = InjectionPacer(Random(31))
+        manual.waitFor(pointerId = 9, kind = EventKind.UP, nowMs = at)
+        val manualWait = manual.waitFor(pointerId = 9, kind = EventKind.DOWN, nowMs = at + 10L)
+        assertTrue("普通按键丢了抬落间隔: $manualWait", manualWait in 8L..38L)
+    }
+
+    @Test fun scriptedPointersStillRespectThePanelPeriod() {
+        val pacer = InjectionPacer(Random(37))
+        val at = 80_000L
+        pacer.waitFor(pointerId = 9, kind = EventKind.DOWN, nowMs = at, scripted = true)
+        // 同一毫秒的连发仍要被摊开到面板周期，脚本不能突破物理上限。
+        val wait = pacer.waitFor(pointerId = 9, kind = EventKind.MOVE, nowMs = at, scripted = true)
+        assertEquals(InjectionPacer.MIN_EVENT_GAP_MS, wait)
+    }
+
+    @Test fun manualPointerIsStillDelayedAfterAScriptedLift() {
+        val pacer = InjectionPacer(Random(41))
+        val at = 90_000L
+        // 脚本触点的抬手不记入人手间隔表，普通按键不受它牵连。
+        pacer.waitFor(pointerId = 5, kind = EventKind.UP, nowMs = at, scripted = true)
+        val wait = pacer.waitFor(pointerId = 5, kind = EventKind.DOWN, nowMs = at + 100L)
+        assertEquals(0L, wait)
+    }
 }

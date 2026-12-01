@@ -87,6 +87,7 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
         pointerId: Int,
         kind: EventKind,
         coalesce: Boolean = false,
+        scripted: Boolean = false,
         task: suspend () -> Unit,
     ) {
         if (!coalesce) pendingMoves.seal()
@@ -96,7 +97,7 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
                     // 节奏整形必须在事件真正发出前执行。入队时算不出来，因为队列
                     // 里可能已经压着几条更早的事件；只有轮到这条时才拿得到真实的
                     // 发送时刻。
-                    val wait = pacer.waitFor(pointerId, kind, SystemClock.uptimeMillis())
+                    val wait = pacer.waitFor(pointerId, kind, SystemClock.uptimeMillis(), scripted)
                     if (wait > 0L) delay(wait)
                     task.invoke()
                 } finally {
@@ -169,9 +170,9 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
         addEventDown(pointerID, x, y)
     }
 
-    override fun injectPointer(pointerID: Int, position: Offset) {
+    override fun injectPointer(pointerID: Int, position: Offset, scripted: Boolean) {
         TrajectoryRecorder.recordDown(pointerID, position.x, position.y)
-        addEventDown(pointerID, position.x, position.y)
+        addEventDown(pointerID, position.x, position.y, scripted)
     }
 
     override fun updatePointerPosition(pointerID: Int, position: Offset) {
@@ -206,9 +207,9 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
 
 
 
-    private fun addEventDown(pointerID: Int, x: Float, y: Float) {
+    private fun addEventDown(pointerID: Int, x: Float, y: Float, scripted: Boolean = false) {
         Log.d("KeySyncInput", "DOWN id=$pointerID screen=($x,$y)")
-        enqueue(pointerID, EventKind.DOWN) {
+        enqueue(pointerID, EventKind.DOWN, scripted = scripted) {
             when (eventManager.addPointer(pointerID, x, y)) {
                 -2 -> {
                     // The pointer is already down (a previous gesture never got
@@ -236,9 +237,9 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
         }
     }
 
-    override fun releasePointer(pointerID: Int) {
+    override fun releasePointer(pointerID: Int, scripted: Boolean) {
         TrajectoryRecorder.recordUp(pointerID)
-        enqueue(pointerID, EventKind.UP) {
+        enqueue(pointerID, EventKind.UP, scripted = scripted) {
             val action = eventManager.getPointerAction(pointerID, true)
             if (action == -1)
                 return@enqueue

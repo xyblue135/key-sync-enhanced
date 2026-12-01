@@ -94,8 +94,8 @@ class EventHandler(
     private val macroHandler = Handler(macroThread.looper)
     private val macroRunner = ClickMacroRunner(
         schedule = { delay, action -> macroHandler.postDelayed(action, delay.coerceAtLeast(0L)) },
-        down = { position -> eventInjector.injectPointer(macroPointerId, position) },
-        up = { eventInjector.releasePointer(macroPointerId) },
+        down = { position -> eventInjector.injectPointer(macroPointerId, position, scripted = true) },
+        up = { eventInjector.releasePointer(macroPointerId, scripted = true) },
     )
     private var macros = emptyList<ClickMacro>()
     private var macroViewport = Offset.Zero
@@ -116,7 +116,7 @@ class EventHandler(
         extraTapSequenceJob = null
         // 协程的 finally 可能在稍后才执行；这里先同步释放，避免新序列复用同一号段时
         // 出现「上一条的按下还没抬起、下一条又按下」的错乱。
-        extraTapInFlightPointer?.let { eventInjector.releasePointer(it) }
+        extraTapInFlightPointer?.let { eventInjector.releasePointer(it, scripted = true) }
         extraTapInFlightPointer = null
     }
 
@@ -142,10 +142,10 @@ class EventHandler(
                     if (!isActive) return@launch
                     val pointer = extraTapPointerBase + (extraTapCursor++ % 8)
                     extraTapInFlightPointer = pointer
-                    eventInjector.injectPointer(pointer, position)
+                    eventInjector.injectPointer(pointer, position, scripted = true)
                     delay(sampleMacroHoldDuration().coerceIn(30L, 200L))
                     if (extraTapInFlightPointer == pointer) {
-                        eventInjector.releasePointer(pointer)
+                        eventInjector.releasePointer(pointer, scripted = true)
                         extraTapInFlightPointer = null
                     }
                     if (index != points.lastIndex) delay(intervalMs.coerceAtLeast(0L))
@@ -154,7 +154,7 @@ class EventHandler(
             } finally {
                 // 被取消时也要抬起当前触点，否则它会一直按在屏幕上。
                 extraTapInFlightPointer?.let {
-                    eventInjector.releasePointer(it)
+                    eventInjector.releasePointer(it, scripted = true)
                     extraTapInFlightPointer = null
                 }
             }
@@ -166,8 +166,8 @@ class EventHandler(
         val pointer = extraTapPointerBase + (extraTapCursor++ % 8)
         extraTapPulse.tap(
             pointer,
-            down = { eventInjector.injectPointer(pointer, position) },
-            up = { eventInjector.releasePointer(pointer) },
+            down = { eventInjector.injectPointer(pointer, position, scripted = true) },
+            up = { eventInjector.releasePointer(pointer, scripted = true) },
         )
     }
 
@@ -182,8 +182,8 @@ class EventHandler(
         val tapOnce = {
             extraTapPulse.tap(
                 pointer,
-                down = { eventInjector.injectPointer(pointer, position) },
-                up = { eventInjector.releasePointer(pointer) },
+                down = { eventInjector.injectPointer(pointer, position, scripted = true) },
+                up = { eventInjector.releasePointer(pointer, scripted = true) },
             )
         }
         tapOnce()
@@ -227,11 +227,13 @@ class EventHandler(
     /** 宏的一步：在指定位置按下，不经过任何按键模式/换位逻辑。 */
     fun pressSeqPointer(pointerId: Int, position: Offset) {
         activeSeqPointers.add(pointerId)
-        eventInjector.injectPointer(pointerId, position)
+        eventInjector.injectPointer(pointerId, position, scripted = true)
     }
 
     fun releaseSeqPointer(pointerId: Int) {
-        if (activeSeqPointers.remove(pointerId)) eventInjector.releasePointer(pointerId)
+        if (activeSeqPointers.remove(pointerId)) {
+            eventInjector.releasePointer(pointerId, scripted = true)
+        }
     }
 
     fun setMacros(value: List<ClickMacro>, viewport: Offset, origin: Offset) {

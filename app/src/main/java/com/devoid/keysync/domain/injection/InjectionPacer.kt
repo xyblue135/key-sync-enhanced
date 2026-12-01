@@ -42,26 +42,37 @@ class InjectionPacer(private val random: Random = Random.Default) {
      * 计算该事件需要等待的毫秒数，并把它的预计发送时刻记入内部状态。
      *
      * 返回值是「从现在起还要等多久」，调用方 `delay(waitMs)` 之后即可注入。
+     *
+     * [scripted] 表示这条事件来自用户显式配置的脚本（点击宏、按键序列宏、批量落点）。
+     * 这类事件只受面板物理最小间隔约束，不受人手抬落间隔约束：用户既然把宏配成
+     * 10ms 连点，把间隔拉长到 30ms 等于改了他的宏。宏的节奏本身由用户配置决定，
+     * 这不是拟人化能负责的部分。
      */
-    fun waitFor(pointerId: Int, kind: EventKind, nowMs: Long): Long {
+    fun waitFor(
+        pointerId: Int,
+        kind: EventKind,
+        nowMs: Long,
+        scripted: Boolean = false,
+    ): Long {
         var sendAt = nowMs
         val sinceLastEmit = nowMs - lastEmitTime
         if (lastEmitTime != 0L && sinceLastEmit < MIN_EVENT_GAP_MS) {
             sendAt = lastEmitTime + MIN_EVENT_GAP_MS
         }
-        if (kind == EventKind.DOWN) {
-            val upAt = lastUpTime[pointerId]
-            if (upAt != null) {
-                val liftGap = IntervalSampler.liftToDownGapMs(random)
-                if (nowMs - upAt < liftGap) {
-                    sendAt = maxOf(sendAt, upAt + liftGap)
+        if (!scripted) {
+            if (kind == EventKind.DOWN) {
+                val upAt = lastUpTime[pointerId]
+                if (upAt != null) {
+                    val liftGap = IntervalSampler.liftToDownGapMs(random)
+                    if (nowMs - upAt < liftGap) {
+                        sendAt = maxOf(sendAt, upAt + liftGap)
+                    }
+                    // 已经用它算过一次间隔，之后同触点的 DOWN 不再重复等待。
+                    lastUpTime.remove(pointerId)
                 }
-                // 已经用它算过一次间隔，之后同触点的 DOWN 不再重复等待。
-                lastUpTime.remove(pointerId)
+            } else if (kind == EventKind.UP) {
+                lastUpTime[pointerId] = sendAt
             }
-        }
-        if (kind == EventKind.UP) {
-            lastUpTime[pointerId] = sendAt
         }
         lastEmitTime = sendAt
         return (sendAt - nowMs).coerceAtLeast(0L)

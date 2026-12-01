@@ -17,7 +17,7 @@
 | 1.4 | `pressure / size / touchMajor` | 分布形状与相关性 | DOWN 采样一次，整段恒定 | 按压内随机游走，压力—面积相关，`major > minor` | `injection/TouchRealism.kt` `ContactDrift` |
 | 1.5 | `getSource()` / `getToolType()` | 混合输入源（笔、鼠标、触摸） | 恒 `SOURCE_TOUCHSCREEN` + `FINGER` | 未改（见 §4） | `EventManagerImpl.createMotionEvent` |
 | 1.6 | `downTime` 语义 | 同一手势内必须一致 | 正确 | 正确，且与 `eventTime` 的差值固定为采集延迟 | `EventManagerImpl` |
-| 1.7 | 事件时间序列 | 等间隔、零抖动、同毫秒连发 | 由注入节奏决定，连发无间隔 | 最小间隔 4ms + 抬手 18–48ms 后才允许落指 | `injection/InjectionPacer.kt` |
+| 1.7 | 事件时间序列 | 等间隔、零抖动、同毫秒连发 | 由注入节奏决定，连发无间隔 | 最小间隔 4ms + 抬手 18–48ms 后才允许落指；宏/序列等脚本触点只受 4ms 约束 | `injection/InjectionPacer.kt` |
 
 ## 2. 行为字段
 
@@ -86,3 +86,17 @@ adb shell dumpsys activity services com.devoid.keysync          # 前台服务�
 ## 6. 路线边界
 
 本产品**不使用 root**（README §8.0）。上面 §1.1–§1.4 的改造是「让应用填的字段看起来像硬件填的」；root 路线的 `/dev/uinput` 虚拟触摸屏是「让字段根本由内核填」。两者不是同一个量级，但后者与本产品的安装门槛、可回滚性和系统完整性约束冲突，因此不在代码范围内。详见 README §8.1.3。
+
+### 6.1 实测：真机上的权限边界（Redmi M098FE / Android 17 / SDK 37）
+
+用 `adb shell`（uid 2000，属组含 `1004(input)`、`3011(uhid)`）逐项验证：
+
+| 能力 | 结果 | 说明 |
+| --- | --- | --- |
+| 读 `/dev/input/event*` | **允许** | 8 个节点全部 `getevent -p` 成功；这是「无窗口收键」方案的前提 |
+| 写 `/dev/input/event*` | **拒绝** | `sendevent /dev/input/event6 0 0 0` → Permission denied（SELinux `input_device` 只给读） |
+| 打开 `/dev/uinput` 写 | **允许** | `exec 3>/dev/uinput` 成功，标签 `u:object_r:uhid_device:s0`；但仍需 native ioctl 才能建设备 |
+| 触摸屏节点 | `event6` = `fts_ts`，`INPUT_PROP_DIRECT` | ABS_MT_POSITION_X max 119999 / Y max 260799（对应 1200×2608 物理像素，约 1:100） |
+| `app_process` 起 Shizuku | 被 SIGKILL | 来自 `/data/app` 的 classpath 被拒；复制到 `/data/local/tmp` 后仍在数秒内被杀 |
+
+结论：**无窗口收键在权限上可行**（读 evdev 允许），但**直写触摸屏不可行**，注入仍必须走 `IInputManager.injectInputEvent`。`/dev/uinput` 可打开说明 shell 身份具备「建设备」的权限基础，但那需要随包分发 native helper 并通过 shell 身份执行，属于独立工程，且与本产品路线冲突。
