@@ -4,19 +4,46 @@
 - 路径：`D:\2document\00_github\key-sync-enhanced`
 - 安卓端「键盘鼠标 → 触屏」映射工具：把物理键鼠输入翻译成游戏内的触摸事件并注入。
 - 注入依赖 **Shizuku**（免 root 的 ADB 级权限），所以设备上必须先激活 Shizuku 并授权，另需「悬浮窗」权限。
-- **本产品不考虑 root**：不使用 Magisk / KernelSU、不加载内核模块、不写 `/dev/uinput`、不 hook 任何进程。理由与「root 能做到什么」的说明见 §8.0 与 §8.1.3。
+- **本产品不要求 root**：不需要 Magisk / KernelSU、不解锁 BL。注入走 Shizuku 的 ADB 级权限。
+  实验中的内核级注入（`/dev/uinput`）同样只用 shell 身份，见 §8.0 与 §8.1.3。
 - 这是 **KeySync 的增强分支**（enhanced fork），在原始运行时之上加了一层「预设层」，并持续做了可用性改造。
 
 构建配置（`app/build.gradle.kts`）：
 
 | 项 | 值 |
 |---|---|
-| namespace / applicationId | `com.devoid.keysync` |
+| namespace | `com.devoid.keysync`（只决定 R 类与源码路径，不参与系统身份识别） |
+| applicationId | `com.mori.screenhelper` |
 | compileSdk / targetSdk | 36 |
 | minSdk | 29 |
-| versionCode / versionName | 106 / `4.0-android16` |
+| versionCode / versionName | 117 / `5.2-android16` |
 | debug 变体 | applicationId 后缀 `.fpsdebug`，versionName 后缀 `-debug` |
 | Kotlin / Java | 17 |
+
+### 1.0 为什么包名是 `com.mori.screenhelper`
+
+本应用需要「悬浮窗 + 读取已安装应用 + 注入触摸」的权限组合，本身容易被安全软件标记。
+原来的包名 `com.devoid.keysync` 与桌面名「键位同步」和 GitHub 上的公开项目同名，只要游戏方
+把这个名字列进黑名单，`getInstalledPackages()` 一比对就命中。
+
+因此 5.2 起改用中性标识：
+
+| | 值 |
+|---|---|
+| 包名 | `com.mori.screenhelper` |
+| 桌面名 | 屏幕助手 |
+| 通知 Action | `com.mori.screenhelper.action.*` |
+
+三点说明：
+
+- **只改一次，不会每次发版都换。** 改包名等于换一个应用：无法覆盖安装，必须先卸载，
+  而卸载会清空所有配置（预设 / 按键布局 / 宏）。每次换名意味着每次都要重装，
+  这比被检测更糟。
+- **`namespace` 没动**。它只影响生成的 R 类和源码目录，不参与系统层的应用身份识别。
+- **升级路径**：先导出映射备份 → 卸载旧包 → 安装新版 → 导入备份。
+- 包名只是**一层**。反作弊也常查「是否申请了 `QUERY_ALL_PACKAGES` + 悬浮窗」这种权限组合，
+  那是功能依赖，改包名解决不了。
+
 
 依赖要点：Jetpack Compose（含 `constraintlayout-compose`）、Hilt 2.55（KSP）、kotlinx-serialization、DataStore Preferences、Navigation Compose、Shizuku API。
 

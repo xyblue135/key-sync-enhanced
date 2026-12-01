@@ -104,6 +104,15 @@ class DataStoreManager internal constructor(
         val OVERLAY_SINK_CORNER = intPreferencesKey("overlay_sink_corner")
         val OVERLAY_SINK_WIDTH_DP = intPreferencesKey("overlay_sink_width_dp")
         val OVERLAY_SINK_HEIGHT_DP = intPreferencesKey("overlay_sink_height_dp")
+
+        /**
+         * 内核级注入（uinput）开关。
+         *
+         * 开启后会在系统里创建一个**真实输入设备**并由它发触摸：deviceId 真实分配、
+         * 时间戳由内核打、系统侧无注入记录。不需要 root，但依赖 Shizuku 已授权。
+         * 失败会退回 injectInputEvent。
+         */
+        val UINPUT_ENABLED = booleanPreferencesKey("uinput_enabled")
         /** 光标渲染刷新率（Hz），默认 60；只影响显示，不影响鼠标逻辑。 */
         val CURSOR_RENDER_HZ = intPreferencesKey("cursor_render_hz")
 

@@ -756,6 +756,14 @@ class FloatingBubbleService : Service() {
             }
         }
         stateManager.get().windowManager.addView(containerView, itemsContainerLP)
+        // 若用户此前启用了内核级注入，服务重启后自动重建虚拟输入设备。
+        // UI_DEV_CREATE 之后约 1 秒 InputReader 才会枚举到，这段空窗期内事件会被丢弃，
+        // 因此放在后台线程启动，不阻塞悬浮层创建。
+        if (stateManager.get().uinputSetting.value) {
+            Thread({
+                runCatching { stateManager.get().startUinput() }
+            }, "uinput-boot").apply { isDaemon = true }.start()
+        }
         // 输入接收窗的停靠角/尺寸改动后立刻重排（只在播放态生效，编辑态保持全屏）。
         scope.launch {
             combine(

@@ -1,15 +1,20 @@
 package com.devoid.keysync.data.external
 
+import android.content.Context
 import android.os.IBinder
 import android.util.Log
+import android.view.InputDevice
 import android.view.InputEvent
+import android.view.MotionEvent
 import com.devoid.keysync.domain.EventHandler
 import com.devoid.keysync.domain.EventInjectorImpl
+import com.devoid.keysync.domain.injection.TouchDeviceResolver
 import rikka.shizuku.ShizukuBinderWrapper
 import rikka.shizuku.SystemServiceHelper
 import java.lang.reflect.Method
 
-class ShizukuSystemServerAPi {
+class ShizukuSystemServerAPi(private val context: Context) {
+    private val daemon = UinputDaemon(context)
     private val TAG = "ShizukuSystemServerApi"
     private var injectInputEventFunction : Method? = null
     private  var inputManagerInstance:Any? =null
@@ -77,12 +82,80 @@ class ShizukuSystemServerAPi {
     fun getEventHandler(): EventHandler {
        return EventHandler(object : EventInjectorImpl(){
            override fun inject(event: InputEvent) {
-//               Log.d(TAG, "inject: injecting: $event")
+               // 优先走内核级注入（uinput）。它建的是真实输入设备：deviceId 由系统
+               // 真实分配、时间戳由内核打、系统里没有"注入事件"记录。不可用或未开启
+               // 时回退到 injectInputEvent。
+               if (uinputEnabled && event is MotionEvent && daemon.isReady) {
+                   val frame = toDaemonFrame(event)
+                   if (frame != null) {
+                       daemon.sendFrame(frame)
+                       return
+                   }
+               }
                injectInputEvent(event)
            }
        })
     }
 
+    /** 把一条 MotionEvent 的当前触点集合翻译成守护进程的一帧。 */
+    private fun toDaemonFrame(event: MotionEvent): List<UinputDaemon.TouchPoint>? {
+        val count = event.pointerCount
+        if (count <= 0) return emptyList()
+        val points = ArrayList<UinputDaemon.TouchPoint>(count)
+        for (i in 0 until count) {
+            points.add(
+                UinputDaemon.TouchPoint(
+                    id = event.getPointerId(i),
+                    x = event.getX(i),
+                    y = event.getY(i),
+                )
+            )
+        }
+        return points
+    }
 
+    /** 是否启用内核级注入。由设置项控制，默认关闭（需用户显式确认）。 */
+    @Volatile
+    var uinputEnabled: Boolean = false
+
+    /** 启动内核级注入守护进程；失败返回 false，调用方应回退到注入路径。 */
+    fun startUinput(deviceName: String): Boolean {
+        val screen = context.resources.displayMetrics
+        val panel = resolvePanelRange()
+        val ok = daemon.start(
+            deviceName = deviceName,
+            panelMaxX = panel.maxX,
+            panelMaxY = panel.maxY,
+            screenW = screen.widthPixels,
+            screenH = screen.heightPixels,
+        )
+        uinputEnabled = ok
+        return ok
+    }
+
+    fun stopUinput() {
+        uinputEnabled = false
+        daemon.stop()
+    }
+
+    /**
+     * 读取真实触摸屏的 raw 坐标上限。
+     *
+     * 面板 raw 空间通常是像素的整数倍（实测 fts_ts：1200×2608 → 119999×260799）。
+     * 取不到时按 100 倍兜底。
+     */
+    private fun resolvePanelRange(): PanelRange {
+        val id = TouchDeviceResolver.touchscreenDeviceId()
+        val device = runCatching { InputDevice.getDevice(id) }.getOrNull()
+            ?: return PanelRange(119999, 260799)
+        val x = device.getMotionRange(MotionEvent.AXIS_X, InputDevice.SOURCE_TOUCHSCREEN)
+        val y = device.getMotionRange(MotionEvent.AXIS_Y, InputDevice.SOURCE_TOUCHSCREEN)
+        return PanelRange(
+            maxX = x?.max?.toInt()?.takeIf { it > 0 } ?: 119999,
+            maxY = y?.max?.toInt()?.takeIf { it > 0 } ?: 260799,
+        )
+    }
+
+    private data class PanelRange(val maxX: Int, val maxY: Int)
 
 }

@@ -73,6 +73,12 @@ object TouchDeviceResolver {
      */
     fun panelProfile(): TouchPanelProfile = TouchPanelProfile.MINIMAL
 
+    /** 真实触摸屏的设备名；取不到时返回空串。用于让虚拟设备同名混同。 */
+    fun touchscreenName(): String {
+        val id = touchscreenDeviceIdOrNull() ?: return ""
+        return runCatching { InputDevice.getDevice(id)?.name.orEmpty() }.getOrDefault("")
+    }
+
     /** 供探针展示：面板声明的轴（仅用于排查，不能作为"是否上报"的依据）。 */
     fun describePanelAxes(): String {
         val id = touchscreenDeviceIdOrNull() ?: return "无触摸屏设备"

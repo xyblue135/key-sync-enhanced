@@ -47,6 +47,7 @@ import com.devoid.keysync.domain.KEYCODE_RMC
 import com.devoid.keysync.domain.KEYCODE_SCROLL_DOWN
 import com.devoid.keysync.domain.KEYCODE_SCROLL_UP
 import com.devoid.keysync.data.external.ShizukuSystemServerAPi
+import com.devoid.keysync.domain.injection.TouchDeviceResolver
 import com.devoid.keysync.model.Profile
 import com.devoid.keysync.model.ExtraTapPoint
 import com.devoid.keysync.model.EXTRA_TAP_WINDOW_MS
@@ -100,7 +101,7 @@ class FloatingWindowStateManager @Inject constructor(
 
     val scope = CoroutineScope(Dispatchers.Main + SupervisorJob() + exceptionHandler)
 
-    private val shizukuSystemServerAPi = ShizukuSystemServerAPi()
+    private val shizukuSystemServerAPi = ShizukuSystemServerAPi(context)
     private val eventHandler: EventHandler by lazy { shizukuSystemServerAPi.getEventHandler() }
     val windowManager: WindowManager by lazy { context.getSystemService(WindowManager::class.java) }
     private val displayMetrics = context.resources.displayMetrics
@@ -121,6 +122,21 @@ class FloatingWindowStateManager @Inject constructor(
     val overlaySinkCorner = MutableStateFlow(DEFAULT_SINK_CORNER)
     val overlaySinkWidthDp = MutableStateFlow(DEFAULT_SINK_WIDTH_DP)
     val overlaySinkHeightDp = MutableStateFlow(DEFAULT_SINK_HEIGHT_DP)
+
+    /**
+     * 内核级注入（uinput）是否启用成功。
+     *
+     * 这套路径会在系统里建一个**真实输入设备**，因此注入事件的 deviceId 是真实分配
+     * 的、时间戳由内核打、系统侧没有"注入事件"记录。不需要 root，但需要 Shizuku
+     * 已授权。启用失败会自动退回 injectInputEvent。
+     */
+    val uinputActive = MutableStateFlow(false)
+
+    /** 最近一次 uinput 启动失败的原因，供设置页提示。 */
+    val uinputError = MutableStateFlow<String?>(null)
+
+    /** 用户是否在设置里启用了内核级注入（持久化）。 */
+    val uinputSetting = MutableStateFlow(false)
     /** 光标渲染刷新率（Hz），默认 60；只影响显示，鼠标逻辑仍全速更新。 */
     val cursorRenderHz = MutableStateFlow(DEFAULT_CURSOR_RENDER_HZ)
 
@@ -449,6 +465,8 @@ class FloatingWindowStateManager @Inject constructor(
                 .first() ?: DEFAULT_SINK_WIDTH_DP).coerceIn(MIN_SINK_DP, MAX_SINK_DP)
             overlaySinkHeightDp.value = (dataStoreManager.getInt(DataStoreManager.OVERLAY_SINK_HEIGHT_DP)
                 .first() ?: DEFAULT_SINK_HEIGHT_DP).coerceIn(MIN_SINK_DP, MAX_SINK_DP)
+            uinputSetting.value =
+                dataStoreManager.getBoolean(DataStoreManager.UINPUT_ENABLED).first() ?: false
             cursorRenderHz.value =
                 (dataStoreManager.getInt(DataStoreManager.CURSOR_RENDER_HZ).first()
                     ?: DEFAULT_CURSOR_RENDER_HZ).coerceIn(MIN_CURSOR_RENDER_HZ, MAX_CURSOR_RENDER_HZ)
@@ -862,6 +880,9 @@ class FloatingWindowStateManager @Inject constructor(
         const val DEFAULT_SINK_HEIGHT_DP = 30
         const val MIN_SINK_DP = 8
         const val MAX_SINK_DP = 480
+
+        /** 内核输入设备的默认名字；运行时会优先沿用真实触摸屏的名字。 */
+        const val DEFAULT_UINPUT_NAME = "fts_ts"
         /** Alt+D 拖拽：单程分几步、每步间隔（ms）；12 步 × 14ms ≈ 170ms。 */
         const val DRAG_STEPS = 12
         const val DRAG_STEP_MS = 14L
@@ -2531,6 +2552,37 @@ class FloatingWindowStateManager @Inject constructor(
     fun setHideOverlayInPlay(hide: Boolean) {
         hideOverlayInPlay.value = hide
         scope.launch { dataStoreManager.save(DataStoreManager.HIDE_OVERLAY_IN_PLAY, hide) }
+    }
+
+    /**
+     * 开启/关闭内核级注入（uinput）。
+     *
+     * 开启时会在系统里创建一个真实输入设备，因此注入事件带真实 deviceId 与内核
+     * 时间戳。需要 Shizuku 已授权；失败会退回 injectInputEvent 并把原因放进
+     * [uinputError] 供设置页展示。
+     */
+    fun setUinputEnabled(enabled: Boolean) {
+        uinputSetting.value = enabled
+        scope.launch { dataStoreManager.save(DataStoreManager.UINPUT_ENABLED, enabled) }
+        if (enabled) startUinput() else stopUinput()
+    }
+
+    /** 尝试建立内核输入设备。返回是否成功。 */
+    fun startUinput(): Boolean {
+        if (shizukuSystemServerAPi.uinputEnabled) {
+            uinputActive.value = true
+            return true
+        }
+        val name = TouchDeviceResolver.touchscreenName().ifBlank { DEFAULT_UINPUT_NAME }
+        val ok = runCatching { shizukuSystemServerAPi.startUinput(name) }.getOrDefault(false)
+        uinputActive.value = ok
+        uinputError.value = if (ok) null else "无法建立内核输入设备：Shizuku 未授权、或该机型不允许 shell 写 /dev/uinput"
+        return ok
+    }
+
+    fun stopUinput() {
+        runCatching { shizukuSystemServerAPi.stopUinput() }
+        uinputActive.value = false
     }
 
     /** 播放态输入接收窗：停靠角 0=左上 1=右上 2=左下 3=右下。 */
