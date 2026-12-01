@@ -14,7 +14,7 @@
 | 1.1 | `deviceId` / `getDevice()` | 对比 `InputDevice.getDevice(id)`，注入事件拿不到设备对象 | 恒 0，`getDevice(0) == null` | 真实触摸屏 id，`getDevice()` 非 null | `injection/TouchDeviceResolver.kt`、`EventManagerImpl.createMotionEvent` |
 | 1.2 | `eventTime` 延迟 | `SystemClock.uptimeMillis() - event.getEventTime()`，真实值 6–25ms | 0–2ms 常数 | 对数正态，中位数 13ms，4–45ms，手势内游走且严格递增 | `injection/TouchRealism.kt` `TouchClock` |
 | 1.3 | `getHistoricalSize()` | 真实面板每帧 1–3 个中间采样 | 恒 0 | MOVE 补 1–3 个，时间戳落在 `(downTime, eventTime)` | `EventManagerImpl.appendHistoricalSamples` |
-| 1.4 | `pressure / size / touchMajor` | 分布形状与相关性 | DOWN 采样一次，整段恒定 | 按压内随机游走，压力—面积相关，`major > minor` | `injection/TouchRealism.kt` `ContactDrift` |
+| 1.4 | `pressure / size / touchMajor` | 分布形状与相关性 | DOWN 采样一次，整段恒定 | **跟随面板能力**：面板不上报的轴输出系统合成值（压力 1.0、尺寸 0），上报的轴才做漂移 | `injection/TouchPanelProfile.kt`、`ContactDrift` |
 | 1.5 | `getSource()` / `getToolType()` | 混合输入源（笔、鼠标、触摸） | 恒 `SOURCE_TOUCHSCREEN` + `FINGER` | 未改（见 §4） | `EventManagerImpl.createMotionEvent` |
 | 1.6 | `downTime` 语义 | 同一手势内必须一致 | 正确 | 正确，且与 `eventTime` 的差值固定为采集延迟 | `EventManagerImpl` |
 | 1.7 | 事件时间序列 | 等间隔、零抖动、同毫秒连发 | 由注入节奏决定，连发无间隔 | 最小间隔 4ms + 抬手 18–48ms 后才允许落指；宏/序列等脚本触点只受 4ms 约束 | `injection/InjectionPacer.kt` |
@@ -100,3 +100,26 @@ adb shell dumpsys activity services com.devoid.keysync          # 前台服务�
 | `app_process` 起 Shizuku | 被 SIGKILL | 来自 `/data/app` 的 classpath 被拒；复制到 `/data/local/tmp` 后仍在数秒内被杀 |
 
 结论：**无窗口收键在权限上可行**（读 evdev 允许），但**直写触摸屏不可行**，注入仍必须走 `IInputManager.injectInputEvent`。`/dev/uinput` 可打开说明 shell 身份具备「建设备」的权限基础，但那需要随包分发 native helper 并通过 shell 身份执行，属于独立工程，且与本产品路线冲突。
+
+### 6.2 实测：真实触摸面板的事件结构（`fts_ts`，1200×2608）
+
+扩展坞接入键鼠后的设备清单：
+
+| 节点 | 名称 | 用途 |
+| --- | --- | --- |
+| `event6` | `fts_ts` | 触摸屏（基准） |
+| `event8` | Logitech G316 | 键盘 |
+| `event9` | Logitech G316 Mouse | 鼠标 |
+| `event11` | Logitech G502 HERO | 鼠标（REL 全轴） |
+| `event12` | G502 ... Keyboard | G502 复合键盘接口 |
+| `event13` | EDIFIER W820NB | 耳机媒体键 |
+
+**真实触摸屏只下发位置与 tracking id：**
+
+```
+BTN_TOUCH=1 / BTN_TOOL_FINGER=1 / ABS_MT_TRACKING_ID / ABS_MT_POSITION_X / ABS_MT_POSITION_Y / SYN
+```
+
+`ABS_MT_TOUCH_MAJOR` 虽在 `getevent -p` 中声明，但数据流里一次都未出现；`ABS_MT_PRESSURE` 未声明。**结论：真实手指事件在应用侧的 `pressure` 恒 1.0、`size`/`touchMajor`/`touchMinor` 恒 0。** 任何在这些字段上做"随机漂移"的注入都会成为唯一的异常项——这条直接推翻了对 4.0 设计的直觉判断，催生 4.3 的 `TouchPanelProfile`。
+
+**鼠标上报节奏（G502，125–180Hz 实际到位）：** SYN 包间距中位数 8ms、最小 5.54ms、无一条 ≤1ms。`InjectionPacer.MIN_EVENT_GAP_MS = 4` 低于该硬件下限，不会造成"过快"特征。

@@ -554,7 +554,7 @@ DataStore 文件名为 `app_configurations`，键定义集中在 `DataStoreManag
 | `deviceId` | 恒为 0，`InputDevice.getDevice(0)` 返回 null | 取真实触摸屏 id（`InputDevice.getDeviceIds()` 枚举，优先非 virtual 的 `SOURCE_TOUCHSCREEN`），`getDevice()` 不再为 null |
 | `eventTime` | 等于注入瞬间，延迟 0–2ms | 按对数正态反推采集延迟，中位数 13ms、区间 4–45ms，手势内小幅游走并保证严格递增 |
 | `getHistoricalSize()` | 恒为 0 | MOVE 事件按 4ms 上报周期补 1–3 个中间采样，时间戳落在 (downTime, eventTime) 内 |
-| `pressure / size / touchMajor` | DOWN 采样一次后整段手势恒定 | 按压内随机游走，且压力与接触面积相关、`touchMajor > touchMinor` |
+| `pressure / size / touchMajor` | DOWN 采样一次后整段手势恒定 | **跟随真实面板**：先判定面板是否上报这些轴（`TouchPanelProfile`），不上报的轴输出系统合成值（压力 1.0、尺寸 0），上报的轴才做按压内漂移。Redmi M098FE 的 `fts_ts` 属于前者，注入值与真实手指完全一致 |
 | 按键落点分布 | 每次按压独立二维高斯（帧间方差 ≈ 均匀采样） | 每个按钮一个稳定锚点 + Rayleigh 抖动，锚点按 2% 安全半径缓慢游走 |
 | 点击 / 宏按住时长 | 分段均匀分布 | 对数正态（中位数 62ms / 55ms，保留长尾） |
 

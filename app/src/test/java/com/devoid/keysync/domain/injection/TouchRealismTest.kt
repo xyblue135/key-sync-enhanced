@@ -59,7 +59,8 @@ class TouchRealismTest {
     }
 
     @Test fun contactGeometryDriftsAndStaysPhysical() {
-        val drift = ContactDrift(Random(23))
+        // 只有面板真的上报压力/尺寸时，才允许做区间内的漂移。
+        val drift = ContactDrift(Random(23), TouchPanelProfile.FULL)
         val down = drift.onDown(baseContactPx = 24f)
         assertTrue(down.pressure in 0.80f..1.0f)
         assertTrue(down.size in 0.84f..1.0f)
@@ -71,9 +72,48 @@ class TouchRealismTest {
         assertTrue(samples.all { it.pressure in 0.55f..1f })
         assertTrue(samples.all { it.size in 0.62f..1f })
         assertTrue(samples.all { it.touchMajor in 12f..48f })
-        // 旧实现整段手势压力恒定（1.0f）。这里必须持续变化。
+        // 整段手势压力必须持续变化，而不是 DOWN 采样一次后恒定。
         assertTrue(samples.map { it.pressure }.toSet().size > 5)
         assertTrue(samples.map { it.touchMajor }.toSet().size > 5)
+    }
+
+    @Test fun minimalPanelKeepsGeometryConstantLikeTheRealDevice() {
+        // Redmi M098FE / fts_ts 实测：不下发 ABS_MT_PRESSURE，也不需要接触面积。
+        // 此时系统合成值就是「压力 1.0、尺寸 0」，注入必须完全一致。
+        val drift = ContactDrift(Random(47), TouchPanelProfile.MINIMAL)
+        val samples = listOf(drift.onDown(24f)) + (1..80).map { drift.onMove() }
+        assertTrue("压力不该变化: ${samples.map { it.pressure }.toSet()}",
+            samples.all { it.pressure == 1f })
+        assertTrue("尺寸不该非零: ${samples.map { it.touchMajor }.toSet()}",
+            samples.all { it.size == 0f && it.touchMajor == 0f && it.touchMinor == 0f })
+    }
+
+    @Test fun panelDefaultMatchesSystemSynthesisWhenHumanizationIsOff() {
+        val minimal = ContactDrift(Random(53), TouchPanelProfile.MINIMAL).panelDefault(24f)
+        assertEquals(1f, minimal.pressure, 0f)
+        assertEquals(0f, minimal.size, 0f)
+        assertEquals(0f, minimal.touchMajor, 0f)
+
+        val full = ContactDrift(Random(53), TouchPanelProfile.FULL).panelDefault(24f)
+        assertEquals(1f, full.pressure, 0f)
+        assertEquals(1f, full.size, 0f)
+        assertEquals(24f, full.touchMajor, 0f)
+    }
+
+    @Test fun panelProfileIsDerivedFromDeclaredAxes() {
+        assertEquals(TouchPanelProfile.MINIMAL,
+            TouchPanelProfile.of(isTouchSource = true, hasPressureAxis = false, hasTouchMajorAxis = false))
+        assertEquals(TouchPanelProfile.FULL,
+            TouchPanelProfile.of(isTouchSource = true, hasPressureAxis = true, hasTouchMajorAxis = true))
+        // 非触摸源一律按最小画像处理。
+        assertEquals(TouchPanelProfile.MINIMAL,
+            TouchPanelProfile.of(isTouchSource = false, hasPressureAxis = true, hasTouchMajorAxis = true))
+        // 只声明压力、没声明接触尺寸：压力可以漂移，尺寸仍必须是 0。
+        val pressureOnly =
+            TouchPanelProfile.of(isTouchSource = true, hasPressureAxis = true, hasTouchMajorAxis = false)
+        val sample = ContactDrift(Random(59), pressureOnly).onDown(24f)
+        assertEquals(0f, sample.touchMajor, 0f)
+        assertTrue(sample.pressure in 0.80f..1.0f)
     }
 
     @Test fun landingPointsClusterAroundAStableAnchor() {

@@ -32,7 +32,9 @@ import com.devoid.keysync.model.EventManager
  */
 class EventManagerImpl(
     private val touchClock: TouchClock = TouchClock(),
-    private val driftFactory: () -> ContactDrift = { ContactDrift() },
+    private val driftFactory: () -> ContactDrift = {
+        ContactDrift(profile = TouchDeviceResolver.panelProfile())
+    },
     private val deviceIdProvider: () -> Int = { TouchDeviceResolver.touchscreenDeviceId() },
 ) : EventManager {
     private val maxPointers = 16 // practical multi-touch ceiling; avoids rejecting common key combinations
@@ -132,12 +134,9 @@ class EventManagerImpl(
             if (humanizeContact) {
                 applyContact(coords, contactDrifts[index].onDown(CONTACT_SIZE_PX))
             } else {
-                coords.pressure = 1.0f
-                coords.size = 1.0f
-                coords.touchMajor = CONTACT_SIZE_PX
-                coords.touchMinor = CONTACT_SIZE_PX
-                coords.toolMajor = CONTACT_SIZE_PX
-                coords.toolMinor = CONTACT_SIZE_PX
+                // 拟人化关闭时也必须贴合真实面板：未上报的轴用系统合成值，
+                // 不能回到"压力 1.0 + 24px 接触面积"这组真实设备上不存在的组合。
+                applyContact(coords, contactDrifts[index].panelDefault(CONTACT_SIZE_PX))
             }
             coords.orientation = 0f
         }

@@ -115,10 +115,20 @@ data class ContactSample(
  * 触点几何漂移。
  *
  * 真实触控面板的压力与接触面积不独立：压力越大，IC 报出的接触直径越大，
- * `size` 也随之抬升。按压期间这个值随手指微动持续变化，而注入实现通常只在
- * DOWN 时采样一次然后整段手势保持不变——一个"整段静止"的 pressure 序列。
+ * `size` 也随之抬升。按压期间这个值随手指微动持续变化。
+ *
+ * **但这只在面板真的上报这些轴时成立**。多数手机面板只发位置，不下发压力，
+ * `touchMajor` 也常常整段手势一个值都没有；此时系统合成出来的压力恒为 1.0、
+ * 尺寸恒为 0。往这类面板上注入随机漂移的几何值，等于在"全是常量"的字段里
+ * 制造唯一会变的异常项。因此 [profile] 说了算：
+ *
+ * - 不报压力 → `pressure` 恒 1.0（与系统合成值一致）；
+ * - 不报尺寸 → `size / touchMajor / touchMinor` 恒 0。
  */
-class ContactDrift(private val random: Random = Random.Default) {
+class ContactDrift(
+    private val random: Random = Random.Default,
+    private val profile: TouchPanelProfile = TouchPanelProfile.MINIMAL,
+) {
 
     private var pressure = 0.9f
     private var size = 0.95f
@@ -126,31 +136,60 @@ class ContactDrift(private val random: Random = Random.Default) {
 
     /** DOWN 时采样一次基线。 */
     fun onDown(baseContactPx: Float): ContactSample {
-        pressure = 0.80f + random.nextFloat() * 0.19f
-        size = 0.84f + random.nextFloat() * 0.16f
-        touchMajor = baseContactPx * (0.84f + random.nextFloat() * 0.34f)
+        if (profile.reportsPressure) {
+            pressure = 0.80f + random.nextFloat() * 0.19f
+        }
+        if (profile.reportsSize) {
+            size = 0.84f + random.nextFloat() * 0.16f
+            touchMajor = baseContactPx * (0.84f + random.nextFloat() * 0.34f)
+        }
         return snapshot()
     }
 
     /** MOVE 时按随机游走微调，保持压力—面积相关性。 */
     fun onMove(): ContactSample {
-        pressure = (pressure + (random.nextFloat() - 0.5f) * 0.05f).coerceIn(0.55f, 1f)
-        size = (0.62f + pressure * 0.36f + (random.nextFloat() - 0.5f) * 0.03f)
-            .coerceIn(0.62f, 1f)
-        touchMajor = (touchMajor * (0.985f + random.nextFloat() * 0.03f))
-            .coerceIn(12f, 48f)
+        if (profile.reportsPressure) {
+            pressure = (pressure + (random.nextFloat() - 0.5f) * 0.05f).coerceIn(0.55f, 1f)
+        }
+        if (profile.reportsSize) {
+            size = (0.62f + pressure * 0.36f + (random.nextFloat() - 0.5f) * 0.03f)
+                .coerceIn(0.62f, 1f)
+            touchMajor = (touchMajor * (0.985f + random.nextFloat() * 0.03f))
+                .coerceIn(12f, 48f)
+        }
         return snapshot()
     }
 
     private fun snapshot(): ContactSample {
-        val minor = touchMajor * (0.86f + random.nextFloat() * 0.10f)
+        // 未上报的轴一律使用系统合成值：压力 1.0、尺寸 0。
+        val p = if (profile.reportsPressure) pressure else 1f
+        val s = if (profile.reportsSize) size else 0f
+        val major = if (profile.reportsSize) touchMajor else 0f
+        val minor = if (profile.reportsSize) touchMajor * (0.86f + random.nextFloat() * 0.10f) else 0f
         return ContactSample(
-            pressure = pressure,
-            size = size,
-            touchMajor = touchMajor,
+            pressure = p,
+            size = s,
+            touchMajor = major,
             touchMinor = minor,
-            toolMajor = touchMajor,
+            toolMajor = major,
             toolMinor = minor,
+        )
+    }
+
+    /**
+     * 不做漂移时的常量样本：与系统对真实触摸事件合成出来的值一致。
+     * 拟人化关闭时用它，避免"关掉随机反而回到一组不存在的几何值"。
+     */
+    fun panelDefault(baseContactPx: Float): ContactSample {
+        val size = if (profile.reportsSize) 1f else 0f
+        val major = if (profile.reportsSize) baseContactPx else 0f
+        return ContactSample(
+            pressure = 1f,
+            size = size,
+            touchMajor = major,
+            touchMinor = major,
+            toolMajor = major,
+            toolMinor = major,
         )
     }
 }

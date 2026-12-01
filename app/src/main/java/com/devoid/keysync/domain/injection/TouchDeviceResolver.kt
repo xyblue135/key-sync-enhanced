@@ -1,6 +1,7 @@
 package com.devoid.keysync.domain.injection
 
 import android.view.InputDevice
+import android.view.MotionEvent
 
 /** 输入设备的一个只读快照，便于把选择逻辑做成纯函数并单测。 */
 data class DeviceSnapshot(
@@ -48,6 +49,33 @@ object TouchDeviceResolver {
         }.getOrDefault(0)
         cachedId = resolved
         return resolved
+    }
+
+    /** 候选项：真实触摸屏的 id；解析失败返回 -1。 */
+    fun touchscreenDeviceIdOrNull(): Int? {
+        val id = touchscreenDeviceId()
+        return if (id == 0) null else id
+    }
+
+    /**
+     * 真实触摸面板的能力画像。
+     *
+     * 用解析出的触摸屏设备的 `MotionRange` 判断它是否上报压力与接触尺寸。
+     * 拿不到设备时返回 [TouchPanelProfile.MINIMAL]——多数面板都属于这一类，
+     * 且这个默认值不会在"全常量字段"里制造额外的变化项。
+     */
+    fun panelProfile(): TouchPanelProfile {
+        val id = touchscreenDeviceIdOrNull() ?: return TouchPanelProfile.MINIMAL
+        return runCatching {
+            val device = InputDevice.getDevice(id) ?: return TouchPanelProfile.MINIMAL
+            val touchRanges = device.getMotionRanges()
+                .filter { (it.source and InputDevice.SOURCE_TOUCHSCREEN) != 0 }
+            TouchPanelProfile.of(
+                isTouchSource = (device.sources and InputDevice.SOURCE_TOUCHSCREEN) != 0,
+                hasPressureAxis = touchRanges.any { it.axis == MotionEvent.AXIS_PRESSURE },
+                hasTouchMajorAxis = touchRanges.any { it.axis == MotionEvent.AXIS_TOUCH_MAJOR },
+            )
+        }.getOrDefault(TouchPanelProfile.MINIMAL)
     }
 
     /** 供探针展示：能否用该 id 拿到真实设备对象。 */

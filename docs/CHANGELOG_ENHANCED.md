@@ -1,5 +1,44 @@
 # KeySync Enhanced Changelog
 
+## 4.3-android16 — 2026-12-01
+
+真机实测驱动的修正。在 Redmi M098FE（`fts_ts` 面板）上抓了真实触摸数据流，发现 4.0 的「触点几何漂移」在这类面板上是**反向优化**。
+
+### 实测依据
+
+`getevent` 抓到的真实触摸序列：
+
+```
+BTN_TOUCH=1, BTN_TOOL_FINGER=1
+ABS_MT_TRACKING_ID=0x9d10
+ABS_MT_POSITION_X=0x695a, ABS_MT_POSITION_Y=0x19c76
+SYN_REPORT
+（MOVE 阶段只有 POSITION_X/Y + SYN）
+ABS_MT_TRACKING_ID=-1, BTN_TOUCH=0
+```
+
+`getevent -p` 声明了 `ABS_MT_TOUCH_MAJOR(0x30)`，但**整段手势一次都没有下发**；`ABS_MT_PRESSURE(0x3a)` 根本没有声明。系统对这类事件合成的 `PointerCoords` 是：`pressure` 恒 1.0、`size` / `touchMajor` / `touchMinor` 恒 0。
+
+4.0 往这三个字段里注入 0.55–1.0 的压力与 12–48px 的接触直径，等于在「全是常量」的字段里制造了唯一会变的异常项。
+
+### 修正
+
+- 新增 `domain/injection/TouchPanelProfile.kt`：按触摸源声明的 `MotionRange` 判定面板是否上报压力/尺寸，纯 Kotlin，规则可单测。
+- `TouchDeviceResolver.panelProfile()`：从解析出的真实触摸屏设备读取轴声明，推导画像。
+- `ContactDrift` 接受画像：未上报的轴一律输出系统合成值（压力 1.0、尺寸 0），上报的轴才做漂移。
+- `EventManagerImpl` 的拟人化关闭分支改用 `panelDefault()`，不再回到「压力 1.0 + 24px 接触面积」这组真实设备上不存在的组合。
+- 结果：在 `fts_ts` 这类面板上，注入事件的压力/尺寸/接触直径与真实手指完全一致（1.0 / 0 / 0）。
+
+### 另外两条实测结论
+
+- **鼠标节奏**：G502 经扩展坞接入，418 个 SYN 包，间距中位数 8ms、最小 5.54ms、无一条 ≤1ms。4.1 定的 4ms 最小间隔低于真实硬件下限，无需调整。
+- **键盘节点**：G316 键盘为 `event8`，两个鼠标为 `event9`/`event11`，G502 复合键盘接口为 `event12`，耳机媒体键为 `event13`；6 个节点全部可被 shell 读取。
+
+### 测试与版本
+
+- `TouchRealismTest` 新增 3 个用例（最小画像下几何恒定、`panelDefault` 与系统合成一致、画像按声明轴推导），并修正原漂移用例改用 `FULL` 画像。单测总数 187。
+- 版本号 4.2 → 4.3（versionCode 108 → 109）。
+
 ## 4.2-android16 — 2026-12-01
 
 宏与注入节奏的协调。4.1 的抬手落指间隔（18–48ms）会波及用户显式配置的宏：点击宏全部复用同一个触点号（`macroPointerId = 1_000_000`），连点间隔配成 10ms 时会被拉到 20–50ms，等于改了用户的宏。4.2 把「脚本节奏」和「人手节奏」分成两类。
