@@ -60,11 +60,13 @@ android {
 
 
     defaultConfig {
-        applicationId = "com.devoid.keysync"
+        // 包名使用中性标识，README「为什么叫这个名字」一节说明了原因。
+        // namespace 保持不动：它只决定生成的 R 类与源码包路径，不参与系统层的应用身份识别。
+        applicationId = "com.mori.screenhelper"
         minSdk = 29
         targetSdk = 36
-        versionCode = 109
-        versionName = "4.3-android16"
+        versionCode = 117
+        versionName = "5.1-android16"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

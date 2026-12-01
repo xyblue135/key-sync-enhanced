@@ -226,6 +226,9 @@ class MainActivity : ComponentActivity() {
                         val fireFreeAim by viewModel.fireFreeAim.collectAsStateWithLifecycle()
                         val overlayOpacity by viewModel.overlayOpacity.collectAsStateWithLifecycle()
                         val cursorRenderHz by viewModel.cursorRenderHz.collectAsStateWithLifecycle()
+                    val overlaySinkCorner by viewModel.overlaySinkCorner.collectAsStateWithLifecycle()
+                    val overlaySinkWidthDp by viewModel.overlaySinkWidthDp.collectAsStateWithLifecycle()
+                    val overlaySinkHeightDp by viewModel.overlaySinkHeightDp.collectAsStateWithLifecycle()
                         val statusBarVisible by viewModel.statusBarVisible.collectAsStateWithLifecycle()
                         val mouseJumpThresholdPx by viewModel.mouseJumpThresholdPx.collectAsStateWithLifecycle()
                         val mouseModeLatch by viewModel.mouseModeLatch.collectAsStateWithLifecycle()
@@ -306,6 +309,11 @@ class MainActivity : ComponentActivity() {
                             onSetOverlayOpacity = viewModel::setOverlayOpacity,
                             cursorRenderHz = cursorRenderHz,
                             onSetCursorRenderHz = viewModel::setCursorRenderHz,
+                            overlaySinkCorner = overlaySinkCorner,
+                            onSetOverlaySinkCorner = viewModel::setOverlaySinkCorner,
+                            overlaySinkWidthDp = overlaySinkWidthDp,
+                            overlaySinkHeightDp = overlaySinkHeightDp,
+                            onSetOverlaySinkSize = viewModel::setOverlaySinkSize,
                             statusBarVisible = statusBarVisible,
                             onSetStatusBarVisible = viewModel::setStatusBarVisible,
                             mouseJumpThresholdPx = mouseJumpThresholdPx,

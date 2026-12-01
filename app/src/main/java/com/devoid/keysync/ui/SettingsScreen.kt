@@ -136,6 +136,12 @@ fun SettingsScreen(
     onSaveProfileAssist: (String, ProfileAssist) -> Unit = { _, _ -> },
     overlayOpacity: Float = 0.5f,
     onSetOverlayOpacity: (Float) -> Unit = {},
+    /** 播放态输入接收窗：停靠角（0=左上 1=右上 2=左下 3=右下）与 dp 尺寸。 */
+    overlaySinkCorner: Int = 1,
+    onSetOverlaySinkCorner: (Int) -> Unit = {},
+    overlaySinkWidthDp: Int = 60,
+    overlaySinkHeightDp: Int = 30,
+    onSetOverlaySinkSize: (Int, Int) -> Unit = { _, _ -> },
     /** 光标渲染刷新率（Hz），默认 60；只影响显示。 */
     cursorRenderHz: Int = 60,
     onSetCursorRenderHz: (Int) -> Unit = {},
@@ -475,6 +481,59 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "输入接收窗",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text("${overlaySinkWidthDp}×${overlaySinkHeightDp} dp")
+                    }
+                    Text(
+                        "播放态把悬浮窗缩成这一小块，放在你不会触碰的区域。" +
+                            "系统只会把这块区域内的触摸标记为「被遮挡」，其余屏幕不受影响；" +
+                            "编辑态仍然全屏，拖按键不受影响。",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("左上", "右上", "左下", "右下").forEachIndexed { index, label ->
+                            val selected = overlaySinkCorner == index
+                            TextButton(
+                                onClick = { onSetOverlaySinkCorner(index) },
+                                colors = ButtonDefaults.textButtonColors(
+                                    contentColor = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            ) { Text(if (selected) "● $label" else label) }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("宽", style = MaterialTheme.typography.labelMedium)
+                        Slider(
+                            value = overlaySinkWidthDp.toFloat(),
+                            valueRange = 8f..480f,
+                            modifier = Modifier.weight(1f),
+                            onValueChange = {
+                                onSetOverlaySinkSize(it.roundToInt(), overlaySinkHeightDp)
+                            }
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("高", style = MaterialTheme.typography.labelMedium)
+                        Slider(
+                            value = overlaySinkHeightDp.toFloat(),
+                            valueRange = 8f..480f,
+                            modifier = Modifier.weight(1f),
+                            onValueChange = {
+                                onSetOverlaySinkSize(overlaySinkWidthDp, it.roundToInt())
+                            }
+                        )
+                    }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(

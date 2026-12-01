@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">键位同步</string>
+    <string name="app_name">屏幕助手</string>
     <!-- 悬浮窗 title：会出现在 dumpsys window / 无障碍窗口列表里，用中性描述，
          不要写成包名或产品名。 -->
     <string name="overlay_window_title">输入辅助</string>

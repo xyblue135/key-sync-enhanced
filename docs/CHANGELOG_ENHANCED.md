@@ -1,5 +1,219 @@
 # KeySync Enhanced Changelog
 
+## 5.1-android16 — 2026-12-02
+
+把 5.0 的「按键包围盒缩窗」换成**用户可配置的输入接收窗**。
+
+5.0 的包围盒方案实测无效：按键横跨屏幕两侧（WASD 左下、开火右下、背包右上），包围盒本身就接近全屏，代码里的 85% 保护直接退回全屏。
+
+### 改动
+
+- 播放态窗口改为固定小矩形：停靠角（左上/右上/左下/右下）+ 宽高（8–480dp，默认 60×30dp）。
+- 该矩形是「输入接收窗」：播放态不渲染任何按键，只作为键盘焦点与指针捕获的宿主。
+- **编辑态仍为全屏**，拖按键的体验与原来完全一致。
+- 新增设置项「输入接收窗」（透明度分组内）：四个角按钮 + 宽高滑杆，改动立即生效。
+- 新增 DataStore 键：`overlay_sink_corner` / `overlay_sink_width_dp` / `overlay_sink_height_dp`。
+
+### 预期效果
+
+系统只把「输入接收窗」覆盖区域内的触摸标记为被遮挡，屏幕其余部分 `obs=false`。相较原来 100% 全屏，被标记面积降到用户自选的一小块。
+
+### 注意
+
+- 播放态窗口 alpha 仍为 0.01（几乎不可见，但必须非 0，否则窗口变 `NOT_VISIBLE` 会失去输入派发并 ANR）。
+- 光标圆圈不再显示（窗口太小，无法覆盖全屏绘制）。
+- 按键尺寸不再由 Compose 实测，抖动半径使用配置值。
+
+### 版本
+
+5.0 → 5.1（versionCode 116 → 117）。
+
+## 5.0-android16 — 2026-12-01
+
+把「消除 `FLAG_WINDOW_IS_OBSCURED`」真正落地。前三个方案全部被真机实测证伪后，改用窗口几何。
+
+### 遮挡标记的完整规律（逐条验证）
+
+| 窗口状态 | `obs` | 输入能力 |
+| --- | --- | --- |
+| 无窗口 | `false` | — |
+| `alpha=0`（系统标 `NOT_VISIBLE`） | `false` | ❌ 失去输入派发，ANR |
+| `alpha=0.01`（`VISIBLE`，4.9 尝试） | **`true`** | ✅ 正常 |
+| `alpha=0.8`（`VISIBLE`） | **`true`** | ✅ 正常 |
+| 遗留的 `NOT_VISIBLE` 僵尸窗口 | `false` | 不影响 |
+
+**结论：只要窗口可见且与触摸点重叠，`obs` 就是 `true`，与 alpha 无关。** 且 Android 17 已移除 `TOUCH_OCCLUSION_NONE` 常量与 `mTouchOcclusionMode` 字段（反射两条路都抛 `NoSuchFieldException`），应用侧无法声明「本窗口不遮挡」。
+
+### 改动
+
+- 新增 `targetWindowRect()`：播放态返回「所有按键位置包围盒 + 62dp 内边距」，编辑态与关闭缩窗时返回全屏。
+- 包围盒覆盖超过屏幕 85% 时退回全屏——缩窗无收益，也能避免自愈逻辑反复重排。
+- 新增 `applyWindowRect()` / `physicalScreenRect()`；`fillPhysicalDisplay()` 改为二者的组合。
+- **修正自愈逻辑**：原实现一旦发现窗口不是全屏就强制铺回全屏，会让缩窗永远失效；现在自愈目标是 `targetWindowRect()`。
+- 视口仍按物理屏幕上报（`onOverlayFrame`），仅窗口原点是真实左上角——避免缩窗把鼠标活动范围、落点半径一起压小。
+
+### 代价（已知并已确认接受）
+
+- 光标圆圈与按键在同一个窗口里，跟到包围盒外会被裁掉。
+- 播放态窗口 alpha 仍为 0.01（按键几乎不可见）；编辑态自动恢复 alpha=1，可正常拖动。
+
+### 版本
+
+4.9 → 5.0（versionCode 115 → 116）。
+
+## 4.8-android16 — 2026-12-01
+
+4.7 的遮挡模式设置没有生效，原因抓到了：
+
+```
+java.lang.NoSuchFieldException: No field TOUCH_OCCLUSION_NONE
+  in class Landroid/view/WindowManager$LayoutParams;
+```
+
+Android 17 的 `LayoutParams` 已不再公开声明该常量。改为**直接给 setter 传字面值 0**（AOSP 中 `TOUCH_OCCLUSION_NONE = 0`），setter 也不可用时退回写私有字段 `mTouchOcclusionMode`，两者都失败才放弃并记 warning。
+
+### 同时发现：4.6 留下了僵尸窗口
+
+`dumpsys input` 里出现两个 `输入辅助` 窗口，分属两个 pid：
+
+| alpha | inputConfig | ownerPid |
+| --- | --- | --- |
+| 0.799805 | NOT_TOUCHABLE | 当前实例 |
+| **0** | **NOT_VISIBLE** | **已死进程 22765** |
+
+4.6 把窗口 alpha 置 0 后被系统标为 `NOT_VISIBLE`，进程被杀（安装覆盖）后该窗口记录仍滞留在 WindowManager 里，`am force-stop` 也清不掉。这是 alpha 归零方案的另一笔代价，需要重启才能清除。
+
+### 版本
+
+4.7 → 4.8（versionCode 113 → 114）。
+
+## 4.7-android16 — 2026-12-01
+
+4.6 用「窗口 alpha 归零」消除遮挡标记，实测有效（69/69 `obs=false`），但**把映射功能一起弄坏了**：alpha=0 让 WindowManager 把窗口标成 `NOT_VISIBLE`，不可见窗口不参与输入派发，系统向它派键盘事件时直接 ANR：
+
+```
+ANR in com.devoid.keysync
+reason: Input dispatching timed out (Application does not have a XX window)
+```
+
+W 键一次都没有注入。**该方案作废**，改用遮挡模式。
+
+### 改动
+
+- 移除播放态 alpha 归零逻辑（`hide_overlay_in_play` 保留但不再生效）。
+- 新增 `applyTouchOcclusionNone()`：反射调用 `WindowManager.LayoutParams.setTouchOcclusionMode(TOUCH_OCCLUSION_NONE)`，声明本窗口不遮挡下层触摸。
+- 窗口保持可见、`NOT_TOUCHABLE`（触摸穿透）、可获焦点（收键鼠）——功能完全不变，只是不再让下层事件带 `FLAG_WINDOW_IS_OBSCURED`。
+- 两个符号都是 `@hide`，反射失败时保持系统默认并记一条 warning，不影响功能。
+
+### 待验证
+
+`obs` 是否变为 `false`，且映射键仍能正常注入（这是 4.6 缺的那一半）。
+
+### 版本
+
+4.6 → 4.7（versionCode 112 → 113）。
+
+## 4.6-android16 — 2026-12-01
+
+**定位到目前最大的检测面**：悬浮窗会让下层窗口的每个触摸事件带上 `FLAG_WINDOW_IS_OBSCURED`。这是游戏能直接读到的"屏幕上有别的应用在绘制"的证据，比前面调的所有字段都关键。
+
+### 受控对照（同一会话，悬浮窗运行中）
+
+| | 手指 `fts_ts`（58 条） | 注入 `Virtual`（27 条） |
+| --- | --- | --- |
+| `obs` | **true** | **true** |
+| `pressure` | 1.00 恒定 | 1.00 恒定 |
+| `size` | 0.00 | 0.00 |
+| `major` | 0.0 | 0.0 |
+| `latency` | 2–12ms（中位 6） | 2–13ms（中位 11） |
+| `hist` | 0:8 1:36 2:13 3:1 | 0:4 1:8 2:3 3:5 4:7 |
+
+关键点：**手指事件也是 `obs=true`**。上一轮手指是 `obs=false`，唯一差别是那时悬浮窗没运行。所以遮挡标记来自悬浮窗本身，与注入通道无关。
+
+同时确认 4.5 的几何修正生效：注入与真实的 `pressure/size/major` 已完全一致。
+
+### 改动
+
+- 新增全局开关 `hide_overlay_in_play`（默认开）：播放态把悬浮窗 `alpha` 置 0。
+- 窗口的 `touchOcclusionMode` 是 `USE_OPACITY`，alpha 归零后不再计入遮挡；`NOT_TOUCHABLE`（触摸穿透）与键盘焦点行为保持不变，功能不受影响。
+- 编辑态不受影响，仍然可见、可拖动；`addView` 之后立即同步一次 alpha，避免出现可见的一帧。
+- 入口：`FloatingWindowStateManager.setHideOverlayInPlay()`。
+
+### 待验证
+
+alpha=0 是否真的让 `obs` 变 `false`——需要「隐藏模式下手指触摸」的对照样本。若仍为 `true`，则必须缩小窗口尺寸（把 `frame` 从全屏改为按键包围盒）。
+
+### 版本
+
+4.5 → 4.6（versionCode 111 → 112）。
+
+## 4.5-android16 — 2026-12-01
+
+注入事件与真实手指的首次真机逐字段对照（Redmi M098FE，59 条注入事件 vs 174 条真实事件）。**三项 4.0–4.4 的假设被实测推翻**，逐条修正。
+
+### 推翻一：`deviceId` 填不进投递事件
+
+| | `deviceId` | `devName` |
+| --- | --- | --- |
+| 真实手指 | 8 | `fts_ts` |
+| 注入事件 | **-1** | **`Virtual`** |
+
+`MotionEvent.obtain()` 的 deviceId 槽位在经 Shizuku → `injectInputEvent` 进入系统后会被 InputDispatcher 按注入来源重新归属到 `Virtual` 设备。**应用层无法伪造事件归属设备**，`TouchDeviceResolver` 只能用于「判断真实触摸屏是谁」，不能改变注入事件的 deviceId。该字段确认不可改善，已从改良清单移除。
+
+### 推翻二：`MotionRange` 不能判断面板是否上报压力
+
+4.3 用 `InputDevice.getMotionRanges()` 判断，结果恒为 FULL：InputReader 会给触摸源补 AXIS_PRESSURE / AXIS_TOUCH_MAJOR 的默认范围，即使设备一个值都不发。实测注入出来的是 `p=0.82–1.00 / size=0.90–0.99 / major=22–28`，而真实手指是常量 `1.00 / 0.00 / 0.0`。
+
+修正：`TouchDeviceResolver.panelProfile()` 固定返回 `TouchPanelProfile.MINIMAL`，只输出系统合成值。新增 `describePanelAxes()` 仅用于排查，不能作为判定依据。
+
+### 推翻三：采集延迟不该按"采样到上报"建模
+
+注入链路是「应用 → Shizuku binder → system_server → InputDispatcher → 应用」，本身要 5–10ms。4.4 设成中位数 2ms 后，投递侧实测仍落在 5–24ms（真实手指 1–10ms）。
+修正：中位数降到 1ms、上限收到 4ms，让总延迟尽量贴近真实区间；剩余差额是注入路径的固有开销，改不掉。
+
+### 探针修复
+
+- 同一条事件被记录两次：`dispatchTouchEvent` 和根布局的 `setOnTouchListener` 各记一次。已移除 listener。
+- 顶部新增「注入画像」与「声明轴」两行，便于以后排查。
+
+### 待确认
+
+注入事件 118 条全部 `obs=true`，而上一轮真实手指（悬浮窗未运行）为 `obs=false`。两种成因尚未分离：悬浮窗导致，还是注入路径本身导致。需要「悬浮窗运行中 + 手指触摸」的对照样本。
+
+### 版本
+
+4.4 → 4.5（versionCode 110 → 111）。
+
+## 4.4-android16 — 2026-12-01
+
+用事件探针做了真机对照（Redmi M098FE，174 条真实手指事件），修正 4.0 的采集延迟模型——原来调大了，方向是错的。
+
+### 实测数据
+
+手指事件的 `SystemClock.uptimeMillis() - eventTime` 分布：
+
+```
+1ms:12  2ms:25  3ms:11  4ms:5  5ms:44  6ms:68  7ms:2  8ms:1  9ms:4  10ms:2
+```
+
+中位数 5–6ms、上限 10ms。真实链路（IC 采样 → 内核 → InputReader → 应用）本来就很短。4.0 把注入侧人为延迟设成中位数 13ms，再叠加投递开销后落到 15–18ms，**比真实最大值还高**，等于把「延迟恒为 0」换成了「延迟是唯一超标的项」。
+
+### 修正
+
+- `TouchClock` 默认延迟从 `中位数 13ms / σ0.30 / 4–45ms` 改为 `中位数 2ms / σ0.55 / 0–7ms`：只模拟「采样到上报」这一段，投递开销交给系统自己加。
+- 手势内延迟游走幅度同步收窄到 ±0.35ms，避免相邻事件时间戳抖动过大。
+
+### 同时确认的三条
+
+- **遮挡标记不中**：174 条事件全部 `obs=false part=false`，即使悬浮窗存在。原因是窗口带 `NOT_TOUCHABLE`，Android 计算遮挡时跳过不可触摸的窗口。**全屏悬浮窗不会给游戏打 `FLAG_WINDOW_IS_OBSCURED`**，这一项可以从风险清单里划掉。
+- **触点几何 4.3 修正正确**：174 条全部 `p=1.00 size=0.00 major=0.0`，与 `TouchPanelProfile` 推断一致。
+- **历史采样点数对得上**：`hist=0:7, 1:131, 2:35, 3:1`；0 的 7 条都是 DOWN/UP（本就不带历史点），MOVE 普遍 1–2 个。
+
+### 测试与版本
+
+- `TouchRealismTest` 的延迟用例改为约束实测范围（0–7ms、非恒定、多数非零），并修正原用例把 DOWN 的调用间隔算进延迟的问题。单测总数 186。
+- 版本号 4.3 → 4.4（versionCode 109 → 110）。
+
 ## 4.3-android16 — 2026-12-01
 
 真机实测驱动的修正。在 Redmi M098FE（`fts_ts` 面板）上抓了真实触摸数据流，发现 4.0 的「触点几何漂移」在这类面板上是**反向优化**。

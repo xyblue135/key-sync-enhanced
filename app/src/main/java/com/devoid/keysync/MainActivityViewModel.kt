@@ -271,6 +271,14 @@ class MainActivityViewModel @Inject constructor(
     fun setFireFreeAim(enabled: Boolean) = stateManager.setFireFreeAim(enabled)
     fun setOverlayOpacity(value: Float) = stateManager.saveOverlayOpacity(value)
     fun setCursorRenderHz(hz: Int) = stateManager.setCursorRenderHz(hz)
+
+    /** 播放态输入接收窗：停靠角与尺寸。 */
+    val overlaySinkCorner: StateFlow<Int> = stateManager.overlaySinkCorner
+    val overlaySinkWidthDp: StateFlow<Int> = stateManager.overlaySinkWidthDp
+    val overlaySinkHeightDp: StateFlow<Int> = stateManager.overlaySinkHeightDp
+    fun setOverlaySinkCorner(corner: Int) = stateManager.setOverlaySinkCorner(corner)
+    fun setOverlaySinkSize(widthDp: Int, heightDp: Int) =
+        stateManager.setOverlaySinkSize(widthDp, heightDp)
     fun setStatusBarVisible(visible: Boolean) = stateManager.setStatusBarVisible(visible)
     fun setMouseJumpThreshold(px: Int) = stateManager.setMouseJumpThreshold(px)
     fun setMouseModeLatch(enabled: Boolean) = stateManager.setMouseModeLatch(enabled)

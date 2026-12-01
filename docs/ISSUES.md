@@ -53,8 +53,7 @@
 
 ## ISSUE-002 注入事件 `deviceId` 恒为 `Virtual`，无法伪装来源
 
-**状态**：blocked（P0）
-**实测设备**：同上
+**状态**：open（P0）——**uinput 路径已实测可行，待集成**
 
 ### 现象
 
@@ -67,22 +66,55 @@
 
 `TouchDeviceResolver` 只能用于判断"真实触摸屏是谁"，不能改变注入事件的 deviceId。
 
-### 为什么 blocked
+### ✅ 已验证的解法：`/dev/uinput`（不需要 root）
 
-在 `injectInputEvent` 这条路径上不存在解法——设备归属由 system_server 决定，参数无法穿透。
+用 adb shell（uid 2000，属组含 `3011(uhid)`）实测通过：
 
-### 待验证的出路
+1. `open("/dev/uinput", O_WRONLY)` 成功（标签 `u:object_r:uhid_device:s0`）
+2. `UI_SET_EVBIT` (EV_KEY/EV_ABS/EV_SYN) + `UI_SET_KEYBIT(BTN_TOUCH)` 成功
+3. `UI_SET_PROPBIT(INPUT_PROP_DIRECT)` 成功 —— 不设会被当成鼠标/触摸板
+4. `UI_ABS_SETUP` 设置 `ABS_MT_SLOT / TRACKING_ID / POSITION_X / POSITION_Y` 的范围 ——
+   **只调 `UI_SET_ABSBIT` 不够**，范围会是 0，坐标无法表达
+5. `UI_DEV_SETUP` + `UI_DEV_CREATE` 成功
 
-用 `/dev/uinput` 创建一个虚拟触摸屏，事件从内核 `InputReader` 进入系统：
+系统中表现为真实设备：
 
-- `deviceId` 是真实的 `/dev/input/eventX`
-- 时间戳由内核 `input_event` 打
-- `getHistoricalSize()` 由 `InputReader` 批处理自然产生
-- **注入记录（`injectInputEvent`）整条消失**
+```
+Device 20: screenhelper-ts
+  Classes: TOUCH | TOUCH_MT
+  Sources: TOUCHSCREEN
+  IsVirtualDevice: false
+  Motion Ranges: X 0..1199.990, Y 0..2607.990, PRESSURE 0..1
+  Touch Input Mapper (mode - DIRECT)  DeviceType: TOUCH_SCREEN
+```
 
-**实测发现**：`adb shell`（uid 2000，属组含 `3011(uhid)`）**可以打开 `/dev/uinput` 写入**（`exec 3>/dev/uinput` 成功，标签 `u:object_r:uhid_device:s0`）。建设备还需 `UI_DEV_SETUP` / `UI_DEV_CREATE` 两个 ioctl，纯 shell 工具做不到，需要随包分发 native helper 并以 shell 身份执行。
+应用侧收到的 MotionEvent（实测）：
 
-注意：这不属于 root 路线（不需要 Magisk），但与本项目 README §8.0 的路线约束有张力，需单独决策。
+| 字段 | 注入路径 | uinput 路径 | 真实手指 |
+| --- | --- | --- | --- |
+| `deviceId` | -1 | **29（真实分配）** | 8 |
+| `devName` | Virtual | **screenhelper-ts** | fts_ts |
+| `latency` | 10–30ms | **1–3ms** | 1–12ms |
+| `pressure/size/major` | 1.00 / 1.00 / 0.0 | **1.00 / 0.00 / 0.0** | 1.00 / 0.00 / 0.0 |
+| `isVirtualDevice` | true | **false** | false |
+
+### 踩过的坑（复现时会再遇到）
+
+- **坐标空间**：面板 raw 空间是像素的 100 倍（1200×2608 → 119999×260799）。传像素值必须 ×100，
+  否则触摸落在屏幕左上角约 (12,19) 处，会被状态栏吃掉。
+- **内核会去重**：`ABS_MT_POSITION_X/Y` 与 `ABS_MT_SLOT` 在值未变化时被内核丢弃。调试时看到
+  "只有 TRACKING_ID 和 BTN_TOUCH" 就是在固定坐标连点造成的假象。
+- **枚举时机**：`UI_DEV_CREATE` 后需等约 1s 让 InputReader 完成枚举，过早写入会丢事件。
+
+### 集成待办
+
+- 设备命名：当前 `screenhelper-ts`，可改为与真实面板一致（如 `fts_ts`）进一步混同
+- 二进制分发：随包放入 native libs / assets，由 Shizuku 起 shell 进程复制到
+  `/data/local/tmp`（shell 可写且允许执行），再从那里启动
+- 进程间协议：stdin 写命令 / stdout 回执，或改用本地 socket
+- 失败回退：uinput 不可用时退回 `injectInputEvent`
+
+**这不属于 root 路线**：不需要 Magisk、不解锁 BL，只用到用户已经授予的 Shizuku shell 身份。
 
 ---
 

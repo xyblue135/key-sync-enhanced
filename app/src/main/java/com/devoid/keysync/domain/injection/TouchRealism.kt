@@ -34,17 +34,25 @@ data class TouchStamp(val downTimeMs: Long, val eventTimeMs: Long)
 /**
  * 时间戳整形。
  *
- * 真实触摸事件从指纹/触控 IC 采样到 InputReader 上报有固定链路延迟，落到应用
- * 侧时 `SystemClock.uptimeMillis() - eventTime` 通常落在 6–25ms，且逐事件小幅波动。
- * 直接在注入瞬间打时间戳，这个差值是 0–2ms 的常数，是最容易提取的注入特征之一。
+ * 真实触摸事件从触控 IC 采样到 InputReader 上报、再投递到应用，链路很短。
+ * 在 Redmi M098FE（`fts_ts`）上实测 174 条手指事件，`SystemClock.uptimeMillis() -
+ * eventTime` 落在 **1–10ms，中位数 5–6ms**：
+ *
+ * ```
+ * 1ms:12  2ms:25  3ms:11  4ms:5  5ms:44  6ms:68  7ms:2  8ms:1  9ms:4  10ms:2
+ * ```
+ *
+ * 直接在注入瞬间打时间戳（延迟 0）是特征；但把人为延迟设得太大同样是特征——
+ * 4.0 最初用中位数 13ms，加上投递开销后会到 15–18ms，比真实最大值还高。
+ * 正确做法是只模拟"采样到上报"这一段（中位数 2ms、0–7ms），投递开销由系统自己加。
  *
  * 延迟在整段手势内做小幅随机游走（不是每个事件独立重采样），否则相邻事件的
  * eventTime 可能倒退，被输入系统或引擎判为非法序列。
  */
 class TouchClock(
     private val random: Random = Random.Default,
-    private val medianLatencyMs: Double = 13.0,
-    private val sigma: Double = 0.30,
+    private val medianLatencyMs: Double = 1.0,
+    private val sigma: Double = 0.55,
 ) {
     private var latencyMs: Double = medianLatencyMs
     private var gestureDownTime: Long = 0L
@@ -69,7 +77,7 @@ class TouchClock(
             pendingDown = false
             return TouchStamp(gestureDownTime, gestureDownTime)
         }
-        latencyMs = (latencyMs + random.nextDouble(-0.6, 0.6)).coerceIn(4.0, 45.0)
+        latencyMs = (latencyMs + random.nextDouble(-0.35, 0.35)).coerceIn(0.0, 4.0)
         val candidate = nowMs - latencyMs.toLong()
         // 两条事件的时间戳至少要差 MIN_EVENT_GAP_MS。真实面板不可能在同一个毫秒
         // 内上报两次触摸；只在 lastEventTime + gap 尚未超过 nowMs 时生效，所以
@@ -92,7 +100,7 @@ class TouchClock(
     private fun sampleLatency(): Double {
         // Box–Muller 近似的对数正态：中位数 medianLatencyMs，右侧长尾。
         val g = exp(random.nextDouble(-2.6, 2.6) * sigma)
-        return (medianLatencyMs * g).coerceIn(4.0, 60.0)
+        return (medianLatencyMs * g).coerceIn(0.0, 4.0)
     }
 
     companion object {

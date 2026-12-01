@@ -23,17 +23,24 @@ class TouchRealismTest {
     }
 
     @Test fun injectedEventTimeLagsTheCallByAHumanLatency() {
+        // 实测目标：Redmi M098FE / fts_ts 上真实手指事件为 1–10ms（中位数 5–6ms）。
+        // 注入侧只模拟"采样到上报"这一段，投递开销由系统加，因此这里应当落在 0–7ms。
         val clock = TouchClock(random = Random(11))
-        clock.startGesture(50_000L)
+        val start = 50_000L
+        clock.startGesture(start)
+        // 先消费掉 DOWN（它与手势起点同刻），否则会把调用间隔算进延迟。
+        val downLatency = start - clock.stamp(start).eventTimeMs
+        assertTrue("DOWN 延迟越界: $downLatency", downLatency in 0L..7L)
         val latencies = (1..200).map {
-            val now = 50_000L + it * 8L
+            val now = start + it * 8L
             val stamp = clock.stamp(now)
             now - stamp.eventTimeMs
         }
-        assertTrue(latencies.all { it in 0L..60L })
-        // 固定 0ms 是旧实现的指纹；至少要有明显分布。
-        assertTrue(latencies.toSet().size > 3)
-        assertTrue(latencies.average() > 2.0)
+        assertTrue("延迟超出实测范围: ${latencies.maxOrNull()}", latencies.all { it in 0L..7L })
+        // 固定值仍是特征；至少要有多种取值。
+        assertTrue(latencies.toSet().size > 2)
+        // 允许偶尔为 0（真实分布里也有 1ms 这一档），但不能整体为 0。
+        assertTrue("延迟几乎恒为 0，退回旧行为", latencies.count { it > 0 } > latencies.size / 2)
     }
 
     @Test fun eventTimeNeverGoesBackwardsInAGesture() {

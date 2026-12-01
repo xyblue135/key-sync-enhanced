@@ -1,7 +1,6 @@
 package com.devoid.keysync.domain.injection
 
 import android.view.InputDevice
-import android.view.MotionEvent
 
 /** 输入设备的一个只读快照，便于把选择逻辑做成纯函数并单测。 */
 data class DeviceSnapshot(
@@ -60,22 +59,30 @@ object TouchDeviceResolver {
     /**
      * 真实触摸面板的能力画像。
      *
-     * 用解析出的触摸屏设备的 `MotionRange` 判断它是否上报压力与接触尺寸。
-     * 拿不到设备时返回 [TouchPanelProfile.MINIMAL]——多数面板都属于这一类，
-     * 且这个默认值不会在"全常量字段"里制造额外的变化项。
+     * **实测结论（Redmi M098FE / fts_ts / Android 17）**：不能用
+     * `InputDevice.getMotionRanges()` 判断面板是否上报压力/尺寸。InputReader 会给
+     * 触摸源补上 AXIS_PRESSURE / AXIS_TOUCH_MAJOR 的默认范围，即使设备从头到尾
+     * 一个值都不发——`getevent` 里只有 POSITION_X/Y，运行期却能看到完整范围。
+     *
+     * 真机对照数据：
+     * - 真实手指 174 条事件：`pressure=1.00 / size=0.00 / touchMajor=0.0`（常量）
+     * - 按 MotionRange 判定为 FULL 后注入：`0.82–1.00 / 0.90–0.99 / 22–28`（漂移）
+     *
+     * 因此默认按 [TouchPanelProfile.MINIMAL] 输出系统合成值。只有在确认目标面板
+     * 真的会上报这些轴时，才应该调用带参构造传入 [TouchPanelProfile.FULL]。
      */
-    fun panelProfile(): TouchPanelProfile {
-        val id = touchscreenDeviceIdOrNull() ?: return TouchPanelProfile.MINIMAL
+    fun panelProfile(): TouchPanelProfile = TouchPanelProfile.MINIMAL
+
+    /** 供探针展示：面板声明的轴（仅用于排查，不能作为"是否上报"的依据）。 */
+    fun describePanelAxes(): String {
+        val id = touchscreenDeviceIdOrNull() ?: return "无触摸屏设备"
         return runCatching {
-            val device = InputDevice.getDevice(id) ?: return TouchPanelProfile.MINIMAL
+            val device = InputDevice.getDevice(id) ?: return "无对应设备"
             val touchRanges = device.getMotionRanges()
                 .filter { (it.source and InputDevice.SOURCE_TOUCHSCREEN) != 0 }
-            TouchPanelProfile.of(
-                isTouchSource = (device.sources and InputDevice.SOURCE_TOUCHSCREEN) != 0,
-                hasPressureAxis = touchRanges.any { it.axis == MotionEvent.AXIS_PRESSURE },
-                hasTouchMajorAxis = touchRanges.any { it.axis == MotionEvent.AXIS_TOUCH_MAJOR },
-            )
-        }.getOrDefault(TouchPanelProfile.MINIMAL)
+            val axes = touchRanges.joinToString(",") { it.axis.toString() }
+            "声明轴=[$axes]（含系统补的默认范围，不代表真的上报）"
+        }.getOrDefault("读取失败")
     }
 
     /** 供探针展示：能否用该 id 拿到真实设备对象。 */

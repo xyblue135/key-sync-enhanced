@@ -107,6 +107,20 @@ class FloatingWindowStateManager @Inject constructor(
 
     val pointerSensitivity = MutableStateFlow(0.5f)
     val overlayOpacity = MutableStateFlow(0.5f)
+
+    /**
+     * 播放态把悬浮窗 alpha 置 0（按键不可见）。
+     *
+     * 默认开启：全屏悬浮窗会让下层窗口的触摸事件带 `FLAG_WINDOW_IS_OBSCURED`，
+     * 这是游戏可以直接读到的"有别的应用在画东西"的证据；窗口不可见后不再计入
+     * 遮挡。编辑态不受影响，仍然可见、可拖动。
+     */
+    val hideOverlayInPlay = MutableStateFlow(true)
+
+    /** 播放态输入接收窗：停靠角（0=左上 1=右上 2=左下 3=右下）与 dp 尺寸。 */
+    val overlaySinkCorner = MutableStateFlow(DEFAULT_SINK_CORNER)
+    val overlaySinkWidthDp = MutableStateFlow(DEFAULT_SINK_WIDTH_DP)
+    val overlaySinkHeightDp = MutableStateFlow(DEFAULT_SINK_HEIGHT_DP)
     /** 光标渲染刷新率（Hz），默认 60；只影响显示，鼠标逻辑仍全速更新。 */
     val cursorRenderHz = MutableStateFlow(DEFAULT_CURSOR_RENDER_HZ)
 
@@ -426,6 +440,15 @@ class FloatingWindowStateManager @Inject constructor(
             dataStoreManager.getFloat(DataStoreManager.OVERLAY_OPACITY).first()?.let {
                 overlayOpacity.value = it
             }
+            dataStoreManager.getBoolean(DataStoreManager.HIDE_OVERLAY_IN_PLAY).first()?.let {
+                hideOverlayInPlay.value = it
+            }
+            overlaySinkCorner.value = (dataStoreManager.getInt(DataStoreManager.OVERLAY_SINK_CORNER)
+                .first() ?: DEFAULT_SINK_CORNER).coerceIn(0, 3)
+            overlaySinkWidthDp.value = (dataStoreManager.getInt(DataStoreManager.OVERLAY_SINK_WIDTH_DP)
+                .first() ?: DEFAULT_SINK_WIDTH_DP).coerceIn(MIN_SINK_DP, MAX_SINK_DP)
+            overlaySinkHeightDp.value = (dataStoreManager.getInt(DataStoreManager.OVERLAY_SINK_HEIGHT_DP)
+                .first() ?: DEFAULT_SINK_HEIGHT_DP).coerceIn(MIN_SINK_DP, MAX_SINK_DP)
             cursorRenderHz.value =
                 (dataStoreManager.getInt(DataStoreManager.CURSOR_RENDER_HZ).first()
                     ?: DEFAULT_CURSOR_RENDER_HZ).coerceIn(MIN_CURSOR_RENDER_HZ, MAX_CURSOR_RENDER_HZ)
@@ -832,6 +855,13 @@ class FloatingWindowStateManager @Inject constructor(
         const val DEFAULT_CURSOR_RENDER_HZ = 60
         const val MIN_CURSOR_RENDER_HZ = 15
         const val MAX_CURSOR_RENDER_HZ = 240
+
+        /** 播放态输入接收窗：默认停靠右上角，尺寸可调。 */
+        const val DEFAULT_SINK_CORNER = 1
+        const val DEFAULT_SINK_WIDTH_DP = 60
+        const val DEFAULT_SINK_HEIGHT_DP = 30
+        const val MIN_SINK_DP = 8
+        const val MAX_SINK_DP = 480
         /** Alt+D 拖拽：单程分几步、每步间隔（ms）；12 步 × 14ms ≈ 170ms。 */
         const val DRAG_STEPS = 12
         const val DRAG_STEP_MS = 14L
@@ -2495,6 +2525,31 @@ class FloatingWindowStateManager @Inject constructor(
         val safe = hz.coerceIn(MIN_CURSOR_RENDER_HZ, MAX_CURSOR_RENDER_HZ)
         cursorRenderHz.value = safe
         scope.launch { dataStoreManager.save(DataStoreManager.CURSOR_RENDER_HZ, safe) }
+    }
+
+    /** 播放态隐藏悬浮层（窗口 alpha 归零，消除 FLAG_WINDOW_IS_OBSCURED）。 */
+    fun setHideOverlayInPlay(hide: Boolean) {
+        hideOverlayInPlay.value = hide
+        scope.launch { dataStoreManager.save(DataStoreManager.HIDE_OVERLAY_IN_PLAY, hide) }
+    }
+
+    /** 播放态输入接收窗：停靠角 0=左上 1=右上 2=左下 3=右下。 */
+    fun setOverlaySinkCorner(corner: Int) {
+        val safe = corner.coerceIn(0, 3)
+        overlaySinkCorner.value = safe
+        scope.launch { dataStoreManager.save(DataStoreManager.OVERLAY_SINK_CORNER, safe) }
+    }
+
+    /** 播放态输入接收窗尺寸（dp）。 */
+    fun setOverlaySinkSize(widthDp: Int, heightDp: Int) {
+        val w = widthDp.coerceIn(MIN_SINK_DP, MAX_SINK_DP)
+        val h = heightDp.coerceIn(MIN_SINK_DP, MAX_SINK_DP)
+        overlaySinkWidthDp.value = w
+        overlaySinkHeightDp.value = h
+        scope.launch {
+            dataStoreManager.save(DataStoreManager.OVERLAY_SINK_WIDTH_DP, w)
+            dataStoreManager.save(DataStoreManager.OVERLAY_SINK_HEIGHT_DP, h)
+        }
     }
 
     /* ----------------- 按键拟人化（全局设置） ----------------- */

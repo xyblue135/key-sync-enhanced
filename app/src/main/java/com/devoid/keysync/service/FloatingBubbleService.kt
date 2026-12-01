@@ -119,6 +119,27 @@ class FloatingBubbleService : Service() {
     lateinit var stateManager: Lazy<FloatingWindowStateManager>
 
     companion object {
+        /**
+         * `TOUCH_OCCLUSION_NONE`。AOSP 里为 0；Android 17 的 LayoutParams 已不再
+         * 公开声明该常量，只能写字面值。
+         */
+        private const val TOUCH_OCCLUSION_NONE = 0
+
+        /**
+         * 播放态窗口不透明度。必须是极小但**非零**的值：0 会让窗口变成
+         * `NOT_VISIBLE` 并失去输入派发能力（实测 ANR）。
+         */
+        private const val HIDDEN_ALPHA = 0.01f
+
+        /**
+         * 播放态把悬浮窗缩到按键包围盒。
+         *
+         * 遮挡标记只由「窗口可见且与触摸点重叠」决定，与 alpha 无关；缩窗是
+         * Android 17 上唯一还能消除 `FLAG_WINDOW_IS_OBSCURED` 的手段。
+         * 设为 false 可退回全屏窗口（保光标、但触摸会带遮挡标记）。
+         */
+        private const val COMPACT_WINDOW_IN_PLAY = true
+
         val INTENT_EXTRA_PACAKAGE = "launchedPackageName"
 
         /** 前台通知 id 与频道。频道沿用旧的 "channel1"，只更新对外显示名。 */
@@ -126,12 +147,12 @@ class FloatingBubbleService : Service() {
         const val CHANNEL_ID = "channel1"
 
         /** 通知栏 action：全部回投到本 Service，由 onStartCommand 分发。 */
-        private const val ACTION_TOGGLE_EDIT = "com.devoid.keysync.action.TOGGLE_EDIT"
-        private const val ACTION_TOGGLE_KEYS = "com.devoid.keysync.action.TOGGLE_KEYS"
-        private const val ACTION_TOGGLE_PAUSE = "com.devoid.keysync.action.TOGGLE_PAUSE"
+        private const val ACTION_TOGGLE_EDIT = "com.mori.screenhelper.action.TOGGLE_EDIT"
+        private const val ACTION_TOGGLE_KEYS = "com.mori.screenhelper.action.TOGGLE_KEYS"
+        private const val ACTION_TOGGLE_PAUSE = "com.mori.screenhelper.action.TOGGLE_PAUSE"
         /** 关闭悬浮窗：与设置页「恢复默认」上方的「关闭悬浮窗」同一行为。 */
-        private const val ACTION_CLOSE_OVERLAY = "com.devoid.keysync.action.CLOSE_OVERLAY"
-        private const val ACTION_TOGGLE_TRAJECTORY = "com.devoid.keysync.action.TOGGLE_TRAJECTORY"
+        private const val ACTION_CLOSE_OVERLAY = "com.mori.screenhelper.action.CLOSE_OVERLAY"
+        private const val ACTION_TOGGLE_TRAJECTORY = "com.mori.screenhelper.action.TOGGLE_TRAJECTORY"
 
         /** 轨迹视频导出通知：与悬浮窗常驻通知分开，避免互相覆盖。 */
         private const val TRAJECTORY_NOTIFICATION_ID = 2
@@ -578,6 +599,37 @@ class FloatingBubbleService : Service() {
         }
     }
 
+    /**
+     * 声明本窗口不遮挡下层触摸（`TOUCH_OCCLUSION_NONE`）。
+     *
+     * 实测（Redmi M098FE / Android 17）：全屏悬浮窗存在时，下层窗口收到的每个触摸
+     * 事件都带 `FLAG_WINDOW_IS_OBSCURED`（`obs=true`）；窗口不运行时同一面板是
+     * `obs=false`。游戏据此就能判定"屏幕上有别的应用在绘制"。
+     *
+     * 另一条路是把窗口 alpha 置 0，实测确实能消除该标记，但窗口会被标成
+     * `NOT_VISIBLE`、不再参与输入派发，系统往它派键盘事件时直接 ANR——映射功能
+     * 整个失效。所以改用遮挡模式：窗口照常可见、照常接收键鼠，只是不计入遮挡。
+     *
+     * `TOUCH_OCCLUSION_NONE` 与 `setTouchOcclusionMode` 都是 `@hide`，
+     * 只能反射调用；失败时保持系统默认行为，不影响功能。
+     */
+    private fun applyTouchOcclusionNone(lp: WindowManager.LayoutParams) {
+        val cls = WindowManager.LayoutParams::class.java
+        // AOSP 里 TOUCH_OCCLUSION_NONE = 0，但 Android 17 上按常量名反射会抛
+        // NoSuchFieldException（该常量已不在 LayoutParams 里公开声明），因此直接传字面值。
+        runCatching {
+            cls.getDeclaredMethod("setTouchOcclusionMode", Int::class.javaPrimitiveType)
+                .apply { isAccessible = true }
+                .invoke(lp, TOUCH_OCCLUSION_NONE)
+        }.recoverCatching {
+            // setter 也不可用时退回直接写私有字段，再不行就放弃（保持系统默认）。
+            cls.getDeclaredField("mTouchOcclusionMode").apply { isAccessible = true }
+                .setInt(lp, TOUCH_OCCLUSION_NONE)
+        }.onFailure {
+            Log.w(TAG, "touch occlusion mode unavailable on this build; overlay will occlude touches", it)
+        }
+    }
+
     private fun init() {
 
         // 屏幕上只保留按键容器这一个窗口（气泡已删除，控制入口收进通知栏）。
@@ -599,6 +651,7 @@ class FloatingBubbleService : Service() {
         // 悬浮窗的 title 会出现在 dumpsys window 与无障碍窗口列表里。默认值是该
         // 进程的包名/类名，等于把身份直接写进窗口属性；这里换成中性的描述。
         runCatching { baseLP.title = getString(R.string.overlay_window_title) }
+        applyTouchOcclusionNone(baseLP)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             // Without this the window is inset around a display cutout, which
             // reintroduces the same unreachable strip on the cutout side.
@@ -618,7 +671,7 @@ class FloatingBubbleService : Service() {
         itemsContainerLP.copyFrom(baseLP)
         // MIUI 等系统即使关闭 inset 拟合，也可能把 MATCH_PARENT 悬浮窗整体下移几像素；
         // 直接用物理屏幕像素铺满，避免映射按键整体被顶下来。
-        fillPhysicalDisplay(itemsContainerLP)
+        applyWindowRect(itemsContainerLP, targetWindowRect())
 
         val sm = stateManager.get()
         containerView =
@@ -640,10 +693,23 @@ class FloatingBubbleService : Service() {
         scope.launch {
             combine(
                 stateManager.get().isEditMode,
-                stateManager.get().mappingPaused
-            ) { edit, paused -> edit to paused }.collect { (expanded, paused) ->
+                stateManager.get().mappingPaused,
+                stateManager.get().hideOverlayInPlay,
+            ) { edit, paused, hide -> Triple(edit, paused, hide) }
+                .collect { (expanded, paused, hide) ->
                 itemsContainerLP.apply {
-                    fillPhysicalDisplay(this)
+                    applyWindowRect(this, targetWindowRect())
+                    // 播放态把窗口压到极低不透明度（不是 0）。
+                    //
+                    // 实测依据：全屏悬浮窗存在时，下层窗口的每个触摸事件都带
+                    // FLAG_WINDOW_IS_OBSCURED；而 alpha 归零虽然能消掉该标记，却会让
+                    // WindowManager 把窗口标成 NOT_VISIBLE，不可见窗口不参与输入派发，
+                    // 系统派键盘事件时直接 ANR（4.6 实测）。Android 17 又移除了
+                    // TOUCH_OCCLUSION_NONE 与 mTouchOcclusionMode，无法显式声明不遮挡。
+                    //
+                    // 因此取 0.01：窗口仍是 VISIBLE、仍能收键鼠，但按 USE_OPACITY
+                    // 计算的遮挡接近于无。
+                    alpha = if (hide && !expanded) HIDDEN_ALPHA else 1f
                 }
                 when {
                     // 暂停映射：窗口完全不可触摸，触控与键盘穿透到当前应用，
@@ -690,6 +756,30 @@ class FloatingBubbleService : Service() {
             }
         }
         stateManager.get().windowManager.addView(containerView, itemsContainerLP)
+        // 输入接收窗的停靠角/尺寸改动后立刻重排（只在播放态生效，编辑态保持全屏）。
+        scope.launch {
+            combine(
+                stateManager.get().overlaySinkCorner,
+                stateManager.get().overlaySinkWidthDp,
+                stateManager.get().overlaySinkHeightDp,
+            ) { corner, w, h -> Triple(corner, w, h) }.collect {
+                if (stateManager.get().isEditMode.value) return@collect
+                itemsContainerLP.apply { applyWindowRect(this, targetWindowRect()) }
+                runCatching {
+                    stateManager.get().windowManager.updateViewLayout(
+                        containerView,
+                        itemsContainerLP,
+                    )
+                }
+            }
+        }
+        // 首次 addView 就按播放态设好不透明度，避免闪出可见的一帧。
+        if (stateManager.get().hideOverlayInPlay.value && !stateManager.get().isEditMode.value) {
+            itemsContainerLP.alpha = HIDDEN_ALPHA
+            runCatching {
+                stateManager.get().windowManager.updateViewLayout(containerView, itemsContainerLP)
+            }
+        }
         containerView?.postDelayed({
             containerView?.requestFocus()
             if (!stateManager.get().isEditMode.value) {
@@ -701,20 +791,56 @@ class FloatingBubbleService : Service() {
 
     /** 用物理屏幕像素铺满悬浮窗，绕过 OEM 对系统栏 inset 的额外下移。 */
     private fun fillPhysicalDisplay(lp: WindowManager.LayoutParams) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        applyWindowRect(lp, physicalScreenRect())
+    }
+
+    /** 物理屏幕矩形（含旋转后的宽高），坐标原点为屏幕左上角。 */
+    private fun physicalScreenRect(): android.graphics.Rect {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bounds = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
-            lp.width = bounds.width()
-            lp.height = bounds.height()
-            lp.x = bounds.left
-            lp.y = bounds.top
+            android.graphics.Rect(bounds)
         } else {
             @Suppress("DEPRECATION")
             val metrics = resources.displayMetrics
-            lp.width = metrics.widthPixels
-            lp.height = metrics.heightPixels
-            lp.x = 0
-            lp.y = 0
+            android.graphics.Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
         }
+    }
+
+    private fun applyWindowRect(lp: WindowManager.LayoutParams, rect: android.graphics.Rect) {
+        lp.width = rect.width()
+        lp.height = rect.height()
+        lp.x = rect.left
+        lp.y = rect.top
+    }
+
+    /**
+     * 播放态窗口应占据的矩形。
+     *
+     * 实测（Redmi M098FE / Android 17）：**只要悬浮窗是"可见"且与触摸点重叠**，
+     * 下层窗口的每个触摸事件就会带 `FLAG_WINDOW_IS_OBSCURED`；alpha 从 0.8 改到
+     * 0.01 都不影响，改成 0 虽然消掉标记，但窗口会变 `NOT_VISIBLE` 并失去输入
+     * 派发能力（实测 ANR）。Android 17 又移除了 `TOUCH_OCCLUSION_NONE`，无法
+     * 显式声明不遮挡。
+     *
+     * 因此唯一有效的杠杆是几何：播放态把窗口缩到「所有按键的包围盒 + 内边距」，
+     * 让窗口不与屏幕其它位置的触摸点重叠。编辑态仍然铺满全屏（要能拖到任意位置）。
+     *
+     * 代价：光标圆圈画在同一个窗口里，跟到包围盒外会被裁掉。
+     */
+    private fun targetWindowRect(): android.graphics.Rect {
+        val screen = physicalScreenRect()
+        if (!COMPACT_WINDOW_IN_PLAY) return screen
+        // 编辑态必须全屏：按钮要能拖到任意位置。
+        if (stateManager.get().isEditMode.value) return screen
+
+        val sm = stateManager.get()
+        val density = resources.displayMetrics.density
+        val w = (sm.overlaySinkWidthDp.value * density).toInt().coerceIn(1, screen.width())
+        val h = (sm.overlaySinkHeightDp.value * density).toInt().coerceIn(1, screen.height())
+        val corner = sm.overlaySinkCorner.value
+        val left = if (corner == 0 || corner == 2) screen.left else screen.right - w
+        val top = if (corner == 0 || corner == 1) screen.top else screen.bottom - h
+        return android.graphics.Rect(left, top, left + w, top + h)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -730,13 +856,8 @@ class FloatingBubbleService : Service() {
             view.post {
                 if (!view.isAttachedToWindow) return@post
                 val wm = getSystemService(WindowManager::class.java)
-                val target = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    wm.maximumWindowMetrics.bounds
-                } else {
-                    @Suppress("DEPRECATION")
-                    val m = resources.displayMetrics
-                    android.graphics.Rect(0, 0, m.widthPixels, m.heightPixels)
-                }
+                // 预期矩形：播放态是按键包围盒，编辑态/关闭缩窗时是全屏。
+                val target = targetWindowRect()
 
                 // 只在「宽高和原点都已经稳定」之后才把视口交给 StateManager。
                 // updateViewLayout 只是请求系统重排，同一帧读到的仍是旧值；
@@ -750,9 +871,13 @@ class FloatingBubbleService : Service() {
                         origin[0] == target.left && origin[1] == target.top
                     // 6 次 × 50ms 还没稳定就按实际值兜底，避免完全不更新。
                     if (stable || attempt >= 6) {
+                        // 视口始终按物理屏幕上报：播放态窗口可能只是按键包围盒，
+                        // 但坐标与鼠标活动范围都以整屏为基准，缩了视口会把
+                        // 活动范围/落点一起压小。只有原点是窗口真实的左上角。
+                        val screen = physicalScreenRect()
                         stateManager.get().onOverlayFrame(
-                            view.width,
-                            view.height,
+                            screen.width(),
+                            screen.height(),
                             androidx.compose.ui.geometry.Offset(
                                 origin[0].toFloat(), origin[1].toFloat()
                             ),
@@ -767,10 +892,10 @@ class FloatingBubbleService : Service() {
                 val needsHeal = view.width != target.width() || view.height != target.height() ||
                     origin[0] != target.left || origin[1] != target.top
                 if (needsHeal) {
-                    // 自愈：旋转或 OEM inset 导致窗口被下移/缩小时，重新按物理屏幕铺满。
+                    // 自愈：旋转、OEM inset 或按键布局变化导致窗口与预期矩形不符时重排。
                     val lp = containerView?.layoutParams as? WindowManager.LayoutParams
                     if (lp != null) {
-                        fillPhysicalDisplay(lp)
+                        applyWindowRect(lp, targetWindowRect())
                         wm.updateViewLayout(containerView, lp)
                     }
                 }

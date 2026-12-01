@@ -77,6 +77,33 @@ class DataStoreManager internal constructor(
         val ADDED_PACKAGES = stringPreferencesKey("added_packages")
         val POINTER_SENSITIVITY = floatPreferencesKey("pointer_sensitivity")
         val OVERLAY_OPACITY = floatPreferencesKey("overlay_opacity")
+
+        /**
+         * 播放态隐藏悬浮层：把窗口 alpha 置 0。
+         *
+         * 实测（Redmi M098FE）：全屏悬浮窗存在时，下层窗口收到的每个触摸事件都带
+         * `FLAG_WINDOW_IS_OBSCURED`（`obs=true`）；窗口未运行时同一个面板是 `obs=false`。
+         * 这是游戏能直接读到的"屏幕上有别的应用"证据。
+         *
+         * 窗口的 `touchOcclusionMode` 是 USE_OPACITY，alpha 归零后不再计入遮挡；
+         * 窗口仍然是 `NOT_TOUCHABLE`（触摸穿透）且可获焦点（收键盘/鼠标），
+         * 所以功能不变，只是不可见。
+         */
+        val HIDE_OVERLAY_IN_PLAY = booleanPreferencesKey("hide_overlay_in_play")
+
+        /**
+         * 播放态"输入接收窗"的停靠角与尺寸。
+         *
+         * 实测：只要窗口可见且与触摸点重叠，该触摸就会被标 FLAG_WINDOW_IS_OBSCURED。
+         * 播放态把窗口缩成一小块放在用户确认不会触碰的区域，就能把被标记的触摸
+         * 面积从"整屏"压到"那一小块"。窗口仍需可见（alpha>0），否则会变成
+         * NOT_VISIBLE 并失去输入派发能力（实测 ANR）。
+         *
+         * 角：0=左上 1=右上 2=左下 3=右下。
+         */
+        val OVERLAY_SINK_CORNER = intPreferencesKey("overlay_sink_corner")
+        val OVERLAY_SINK_WIDTH_DP = intPreferencesKey("overlay_sink_width_dp")
+        val OVERLAY_SINK_HEIGHT_DP = intPreferencesKey("overlay_sink_height_dp")
         /** 光标渲染刷新率（Hz），默认 60；只影响显示，不影响鼠标逻辑。 */
         val CURSOR_RENDER_HZ = intPreferencesKey("cursor_render_hz")
 

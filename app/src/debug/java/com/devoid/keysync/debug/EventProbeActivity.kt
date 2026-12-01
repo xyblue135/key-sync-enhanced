@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
@@ -80,12 +81,21 @@ class EventProbeActivity : Activity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
         )
 
-        // 触摸直接落在根布局上，方便"先用手按，再用映射按"的对照实验。
-        root.setOnTouchListener { _, event ->
-            record(event)
-            true
-        }
+        // 触摸统一在 dispatchTouchEvent 入口记录。不要同时挂 OnTouchListener：
+        // 那样同一条事件会被记两次（listener 由根布局的 dispatchTouchEvent 触发，
+        // 而 Activity.dispatchTouchEvent 里已经记过一次）。
         setContentView(root)
+    }
+
+    /**
+     * 所有触摸都在这里记录一次。
+     *
+     * 不能依赖子 View 的消费结果：ScrollView / Button 都会把事件吃掉，根布局的
+     * OnTouchListener 收到的是"没人要"的那部分。分发入口才是唯一完整的位置。
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        record(ev)
+        return super.dispatchTouchEvent(ev)
     }
 
     private fun actionButton(label: String, onClick: () -> Unit): Button =
@@ -119,6 +129,10 @@ class EventProbeActivity : Activity() {
             }
         }.onFailure { appendLine("  枚举失败: ${it.message}") }
         append("解析选中: ${TouchDeviceResolver.describe(TouchDeviceResolver.touchscreenDeviceId())}")
+        appendLine()
+        append("注入画像: ${TouchDeviceResolver.panelProfile()}")
+        appendLine()
+        append(TouchDeviceResolver.describePanelAxes())
     }
 
     private fun record(event: MotionEvent) {
@@ -149,28 +163,29 @@ class EventProbeActivity : Activity() {
             }
         }
         if (log.length < 24000) {
-            log.append(
-                String.format(
-                    Locale.US,
-                    "%s src=0x%x dev=%d devName=%s tool=%d n=%d hist=%d latency=%d ms " +
-                        "down=%d dDown=%d p=%.2f size=%.2f major=%.1f obs=%s part=%s\n",
-                    actionName(event.actionMasked),
-                    event.source,
-                    event.deviceId,
-                    device?.name ?: "null",
-                    event.getToolType(0),
-                    pointerCount,
-                    historical,
-                    latency,
-                    event.downTime,
-                    event.downTime - gestureDownTime,
-                    event.getPressure(0),
-                    event.getSize(0),
-                    event.getTouchMajor(0),
-                    obscured,
-                    partialObscured,
-                )
+            val line = String.format(
+                Locale.US,
+                "%s src=0x%x dev=%d devName=%s tool=%d n=%d hist=%d latency=%d ms " +
+                    "down=%d dDown=%d p=%.2f size=%.2f major=%.1f obs=%s part=%s",
+                actionName(event.actionMasked),
+                event.source,
+                event.deviceId,
+                device?.name ?: "null",
+                event.getToolType(0),
+                pointerCount,
+                historical,
+                latency,
+                event.downTime,
+                event.downTime - gestureDownTime,
+                event.getPressure(0),
+                event.getSize(0),
+                event.getTouchMajor(0),
+                obscured,
+                partialObscured,
             )
+            log.append(line).append('\n')
+            // 同时写 logcat：截图和 uiautomator 都受可见区域限制，logcat 不会丢。
+            Log.i(TAG, line)
             output.text = summary() + "\n---- 明细 ----\n" + log
         }
     }
@@ -199,7 +214,11 @@ class EventProbeActivity : Activity() {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        record(event)
+        // 事件已在 dispatchTouchEvent 里记录，这里只声明消费，避免重复计数。
         return true
+    }
+
+    private companion object {
+        const val TAG = "EventProbe"
     }
 }
