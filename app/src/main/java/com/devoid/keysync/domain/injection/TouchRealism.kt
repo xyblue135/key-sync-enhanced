@@ -71,7 +71,11 @@ class TouchClock(
         }
         latencyMs = (latencyMs + random.nextDouble(-0.6, 0.6)).coerceIn(4.0, 45.0)
         val candidate = nowMs - latencyMs.toLong()
-        val eventTime = candidate.coerceIn(minOf(nowMs, lastEventTime + 1), nowMs)
+        // 两条事件的时间戳至少要差 MIN_EVENT_GAP_MS。真实面板不可能在同一个毫秒
+        // 内上报两次触摸；只在 lastEventTime + gap 尚未超过 nowMs 时生效，所以
+        // 时间戳既不会倒退，也不会跑到未来。
+        val lowerBound = minOf(lastEventTime + MIN_EVENT_GAP_MS, nowMs)
+        val eventTime = candidate.coerceIn(lowerBound, nowMs)
         lastEventTime = maxOf(lastEventTime, eventTime)
         return TouchStamp(gestureDownTime, eventTime)
     }
@@ -89,6 +93,11 @@ class TouchClock(
         // Box–Muller 近似的对数正态：中位数 medianLatencyMs，右侧长尾。
         val g = exp(random.nextDouble(-2.6, 2.6) * sigma)
         return (medianLatencyMs * g).coerceIn(4.0, 60.0)
+    }
+
+    companion object {
+        /** 相邻事件时间戳的最小差值，对应 250Hz 面板的上报周期。 */
+        const val MIN_EVENT_GAP_MS = 4L
     }
 }
 
@@ -246,4 +255,30 @@ object IntervalSampler {
     /** 宏单步按住时长：中位数 55ms，范围 45–95ms。 */
     fun macroHoldMs(random: Random = Random.Default): Long =
         logNormalMs(medianMs = 55.0, sigma = 0.18, minMs = 45L, maxMs = 95L, random = random)
+
+    /**
+     * 抬手后重新落指的间隔（ms）。
+     *
+     * 真人在屏幕上「抬起再按下去」不可能在同一毫秒完成：指腹离屏、移动到新位置、
+     * 再落下，最快也要 18ms 左右，常见 25–45ms。旧实现里 releasePointer 之后
+     * 立刻 injectPointer，两条事件背靠背在同一毫秒内，是最容易被读出来的时序特征，
+     * 短间隔的同点 UP/DOWN 还可能被引擎当成双击。
+     *
+     * 中位数 26ms、σ 0.28，范围 18–48ms。
+     */
+    fun liftToDownGapMs(random: Random = Random.Default): Long =
+        logNormalMs(medianMs = 26.0, sigma = 0.28, minMs = 18L, maxMs = 48L, random = random)
+
+    /**
+     * WASD 松手回中的单步间隔（ms）。
+     *
+     * 旧实现是写死的 `delay(20L)` × 4 步，每次松手完全一样。真实拇指收回是先快
+     * 后慢、每步时长都不同。中位数 21ms、σ 0.18，范围 14–34ms。
+     */
+    fun wasdReturnStepMs(random: Random = Random.Default): Long =
+        logNormalMs(medianMs = 21.0, sigma = 0.18, minMs = 14L, maxMs = 34L, random = random)
+
+    /** WASD 松手回中的步数：真人 4–7 步，中位数 5。 */
+    fun wasdReturnSteps(random: Random = Random.Default): Int =
+        (4 + (random.nextFloat() * random.nextFloat() * 4f).toInt()).coerceIn(4, 7)
 }

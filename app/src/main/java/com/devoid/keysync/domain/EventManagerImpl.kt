@@ -32,7 +32,7 @@ import com.devoid.keysync.model.EventManager
  */
 class EventManagerImpl(
     private val touchClock: TouchClock = TouchClock(),
-    private val contactDrift: ContactDrift = ContactDrift(),
+    private val driftFactory: () -> ContactDrift = { ContactDrift() },
     private val deviceIdProvider: () -> Int = { TouchDeviceResolver.touchscreenDeviceId() },
 ) : EventManager {
     private val maxPointers = 16 // practical multi-touch ceiling; avoids rejecting common key combinations
@@ -57,6 +57,15 @@ class EventManagerImpl(
     private var lastHistoryTime = 0L
     /** 上一个事件的时间戳；历史采样只在本帧区间 [上一事件, 当前事件] 内插值。 */
     private var lastEventTime = 0L
+
+    /**
+     * 每个触点独立的几何漂移状态。
+     *
+     * 旧实现在整个 EventManager 上只放了一个 [ContactDrift]，多指同时按下时所有
+     * 触点的压力、接触面积、接触直径都会同步变化——真实多指是各自独立的手指，
+     * 这类完全相关的序列不需要任何模型就能识别。
+     */
+    private val contactDrifts = Array(maxPointers) { driftFactory() }
 
     /**
      * 拟人化开关：按下的那一刻给触点压力与接触面积取一组随机值。
@@ -121,7 +130,7 @@ class EventManagerImpl(
             coords.x = x
             coords.y = y
             if (humanizeContact) {
-                applyContact(coords, contactDrift.onDown(CONTACT_SIZE_PX))
+                applyContact(coords, contactDrifts[index].onDown(CONTACT_SIZE_PX))
             } else {
                 coords.pressure = 1.0f
                 coords.size = 1.0f
@@ -145,7 +154,7 @@ class EventManagerImpl(
             coords.x = x
             coords.y = y
             // 按压期间的压力/接触面积持续微动，而不是 DOWN 之后整段恒定。
-            if (humanizeContact) applyContact(coords, contactDrift.onMove())
+            if (humanizeContact) applyContact(coords, contactDrifts[index].onMove())
         }
         return true
     }
@@ -288,7 +297,7 @@ class EventManagerImpl(
         coordsArray[index].also { coords ->
             coords.x += offset.x
             coords.y += offset.y
-            if (humanizeContact) applyContact(coords, contactDrift.onMove())
+            if (humanizeContact) applyContact(coords, contactDrifts[index].onMove())
         }
         return true
     }

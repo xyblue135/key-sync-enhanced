@@ -1,15 +1,19 @@
 package com.devoid.keysync.domain
 
+import android.os.SystemClock
 import android.util.Log
 import android.view.InputEvent
 import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
+import com.devoid.keysync.domain.injection.EventKind
+import com.devoid.keysync.domain.injection.InjectionPacer
 import com.devoid.keysync.model.EventInjector
 import com.devoid.keysync.model.EventManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
@@ -47,6 +51,13 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
      */
     private val latestMoveGeneration = java.util.concurrent.ConcurrentHashMap<Int, Long>()
 
+    /**
+     * 注入节奏整形：保证相邻事件至少差 [InjectionPacer.MIN_EVENT_GAP_MS]，同触点
+     * 抬起后 18–48ms 才允许再次按下。等待发生在这条串行协程里，不阻塞上层键鼠
+     * 回调，也不改变事件内容的生成时机。
+     */
+    private val pacer = InjectionPacer()
+
     abstract fun inject(event: InputEvent)
 
     init {
@@ -61,6 +72,7 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
                     // app appears alive while controls are permanently dead.
                     Log.e(TAG, "input injection task failed; resetting pointer state", t)
                     pendingMoves.clear()
+                    pacer.reset()
                     try {
                         eventManager.clear()
                     } catch (resetError: Throwable) {
@@ -71,11 +83,21 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
         }
     }
 
-    private fun enqueue(coalesce: Boolean = false, task: suspend () -> Unit) {
+    private fun enqueue(
+        pointerId: Int,
+        kind: EventKind,
+        coalesce: Boolean = false,
+        task: suspend () -> Unit,
+    ) {
         if (!coalesce) pendingMoves.seal()
         val enqueuedAt = InputStats.onEnqueued()
         if (taskQueue.trySend {
                 try {
+                    // 节奏整形必须在事件真正发出前执行。入队时算不出来，因为队列
+                    // 里可能已经压着几条更早的事件；只有轮到这条时才拿得到真实的
+                    // 发送时刻。
+                    val wait = pacer.waitFor(pointerId, kind, SystemClock.uptimeMillis())
+                    if (wait > 0L) delay(wait)
                     task.invoke()
                 } finally {
                     InputStats.onDequeued(enqueuedAt)
@@ -94,7 +116,7 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
         // 「down(中心) + move(方向点)」，既保住位移语义，又完全不切主线程、不起动画。
         TrajectoryRecorder.recordDown(pointerID, o1.x, o1.y)
         TrajectoryRecorder.recordMoveTo(pointerID, o2.x, o2.y)
-        enqueue {
+        enqueue(pointerID, EventKind.DOWN) {
             when (eventManager.addPointer(pointerID, o1.x, o1.y)) {
                 -2 -> {
                     // 触点已 down（上一次手势没释放）：直接重定位到方向点。
@@ -128,7 +150,7 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
         if (isStaleGeneration(pointerID, generation)) return
         // 摇杆已在 down 状态，直接重定位到新方向点（W→W+Shift 疾跑档、方向切换等）。
         TrajectoryRecorder.recordMoveTo(pointerID, position.x, position.y)
-        enqueue {
+        enqueue(pointerID, EventKind.MOVE) {
             if (isStaleGeneration(pointerID, generation)) return@enqueue
             if (eventManager.updatePointer(pointerID, position.x, position.y)) {
                 dispatch(MotionEvent.ACTION_MOVE)
@@ -160,7 +182,7 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
         if (isStaleGeneration(pointerID, generation)) return
         TrajectoryRecorder.recordMoveBy(pointerID, position.x, position.y)
         val batch = pendingMoves.add(pointerID, position, generation) ?: return
-        enqueue(coalesce = true) {
+        enqueue(pointerID, EventKind.MOVE, coalesce = true) {
             val delta = pendingMoves.take(batch) ?: return@enqueue
             // 合并后批次可能包含多代位移，按最新代次判断是否过期。
             if (isStaleGeneration(pointerID, batch.generation)) return@enqueue
@@ -186,7 +208,7 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
 
     private fun addEventDown(pointerID: Int, x: Float, y: Float) {
         Log.d("KeySyncInput", "DOWN id=$pointerID screen=($x,$y)")
-        enqueue {
+        enqueue(pointerID, EventKind.DOWN) {
             when (eventManager.addPointer(pointerID, x, y)) {
                 -2 -> {
                     // The pointer is already down (a previous gesture never got
@@ -216,7 +238,7 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
 
     override fun releasePointer(pointerID: Int) {
         TrajectoryRecorder.recordUp(pointerID)
-        enqueue {
+        enqueue(pointerID, EventKind.UP) {
             val action = eventManager.getPointerAction(pointerID, true)
             if (action == -1)
                 return@enqueue
@@ -240,9 +262,11 @@ abstract class EventInjectorImpl(private val eventManager: EventManager = EventM
         // Drop coalesced MOVE data immediately. Otherwise an already queued
         // flush may run after CANCEL and resurrect movement from the old state.
         pendingMoves.clear()
+        // 触点全部取消，节奏整形里记的"上次抬手时刻"也随之失效。
+        pacer.reset()
         // 录制里也要把仍在按住的触点收尾，否则重建布局后轨迹会一直挂着。
         TrajectoryRecorder.recordAllUp()
-        enqueue {
+        enqueue(-1, EventKind.CANCEL) {
             val event = eventManager.createMotionEvent(MotionEvent.ACTION_CANCEL)
             event?.let {
                 try {

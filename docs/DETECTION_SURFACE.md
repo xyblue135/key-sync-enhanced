@@ -17,7 +17,7 @@
 | 1.4 | `pressure / size / touchMajor` | 分布形状与相关性 | DOWN 采样一次，整段恒定 | 按压内随机游走，压力—面积相关，`major > minor` | `injection/TouchRealism.kt` `ContactDrift` |
 | 1.5 | `getSource()` / `getToolType()` | 混合输入源（笔、鼠标、触摸） | 恒 `SOURCE_TOUCHSCREEN` + `FINGER` | 未改（见 §4） | `EventManagerImpl.createMotionEvent` |
 | 1.6 | `downTime` 语义 | 同一手势内必须一致 | 正确 | 正确，且与 `eventTime` 的差值固定为采集延迟 | `EventManagerImpl` |
-| 1.7 | 事件时间序列 | 等间隔、零抖动 | 由注入节奏决定 | 未改（注入延迟由调用方决定） | `EventInjectorImpl` |
+| 1.7 | 事件时间序列 | 等间隔、零抖动、同毫秒连发 | 由注入节奏决定，连发无间隔 | 最小间隔 4ms + 抬手 18–48ms 后才允许落指 | `injection/InjectionPacer.kt` |
 
 ## 2. 行为字段
 
@@ -28,6 +28,8 @@
 | 2.3 | 宏节奏 | 固定间隔、固定长尾 | 均匀 + 用户抖动区间 | 对数正态按住时长；间隔仍由用户配置决定 | `ClickMacroRunner.sampleMacroHoldDuration` |
 | 2.4 | 摇杆轨迹 | 直线/圆弧/抖动幅度 | 贝塞尔 + 乱线路径 + 慢速摆动 | 未改 | `EventHandler` / `JoystickMotion` / `WasdScribblePath` |
 | 2.5 | 空闲行为 | 长时间零输入后突然高频 | 由用户行为决定 | 未改 | — |
+| 2.6 | 轨迹节奏固定值 | 每次相同的步数与步长 | WASD 回中固定 4 步×20ms；回中补发固定 60px/段 | 步数 4–7、步间 14–34ms；补发 42–78px/段 | `EventHandler` + `IntervalSampler` |
+| 2.7 | 多指触点相关性 | 多指压力/面积同步变化 | 全管理器共用一个 `ContactDrift`，相关性 1 | 每个触点独立漂移状态 | `EventManagerImpl.contactDrifts` |
 
 ## 3. 环境指纹
 

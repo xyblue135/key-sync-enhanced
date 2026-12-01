@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.nativeKeyCode
+import com.devoid.keysync.domain.injection.IntervalSampler
 import com.devoid.keysync.domain.injection.LandingAnchor
 import com.devoid.keysync.model.AreaMath
 import com.devoid.keysync.model.ClickMacro
@@ -774,9 +775,11 @@ class EventHandler(
         pressVariationMask = 0
         pressVariation = 1f
         wasdReturnJob = humanizeScope.launch {
-            val steps = 4
+            // 步数与每步间隔都采样：旧实现固定 4 步 × 20ms，每次松手一模一样，
+            // 是全项目最规整的一段轨迹。真人拇指收回是 4–7 步、每步 14–34ms。
+            val steps = IntervalSampler.wasdReturnSteps()
             for (i in 1..steps) {
-                delay(20L)
+                delay(IntervalSampler.wasdReturnStepMs())
                 if (!isActive) return@launch
                 val t = i.toFloat() / steps
                 // ease-out：越接近中心越慢，像手指自然收回。
@@ -889,7 +892,7 @@ class EventHandler(
                 if (!wasdHumanization) break
                 // 简易模式 / 强度归零时没有可播的路径，降频空转，避免 60Hz 白跑。
                 if (swayFactor <= 0.001f) {
-                    delay(200L)
+                    delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
                     continue
                 }
                 delay(WasdScribblePath.STEP_MS)
@@ -903,7 +906,7 @@ class EventHandler(
                     // 从离当前触点最近的路径点开始，避免到位后第一帧瞬移。
                     index = nearestPathIndex(path, joystickMotion.target)
                     if (path.isEmpty()) {
-                        delay(200L)
+                        delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
                         continue
                     }
                 }
@@ -1868,8 +1871,11 @@ class EventHandler(
         aimPosition = target
         if (applied.getDistance() > 0.5f) {
             // 一段可能跨越大半个活动范围，拆成几次 MOVE，游戏看到的是一段快速拖动，
-            // 而不是一次瞬移。
-            val steps = kotlin.math.ceil(applied.getDistance() / 60f).toInt().coerceIn(1, 6)
+            // 而不是一次瞬移。每步长度与步数都随距离与随机采样变化，避免每次回中
+            // 都吐出数量相同、间距相同的事件簇。
+            val stepLength = AIM_DRAIN_STEP_PX_MIN +
+                Random.nextFloat() * (AIM_DRAIN_STEP_PX_MAX - AIM_DRAIN_STEP_PX_MIN)
+            val steps = kotlin.math.ceil(applied.getDistance() / stepLength).toInt().coerceIn(1, 8)
             val step = applied * (1f / steps)
             repeat(steps) { eventInjector.updatePointerPosition(pointerId, step) }
             pendingAimOverflow -= applied
@@ -2438,6 +2444,19 @@ class EventHandler(
         const val MAX_OVERFLOW_SEGMENTS = 12
         /** 射击模式空闲多久后，下次移动前重新落指（模拟真人抬手换位置）。 */
         const val AIM_IDLE_REANCHOR_MS = 1000L
+
+        /**
+         * 回中补发时单个 MOVE 的位移长度区间（px）。
+         *
+         * 旧实现固定按 60px 一段切分，同一段位移每次都拆成相同条数、相同步长；
+         * 真人快速拖动时每帧位移是变化的，因此改为区间采样。
+         */
+        const val AIM_DRAIN_STEP_PX_MIN = 42f
+        const val AIM_DRAIN_STEP_PX_MAX = 78f
+
+        /** 拟人化路径无可用数据时的空转间隔区间（ms），避免固定 200ms 的周期信号。 */
+        const val IDLE_SPIN_MIN_MS = 180L
+        const val IDLE_SPIN_MAX_MS = 260L
 
         /**
          * 鼠标活动范围的形状：按用户手绘的不规则闭合轮廓采样（归一化到 [-1, 1]），
