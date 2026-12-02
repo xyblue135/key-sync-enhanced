@@ -93,6 +93,9 @@ class KeytapUserService(private val context: Context) : Binder() {
     private fun startDaemon(binary: ByteArray?): Boolean {
         if (ready && daemon?.isAlive == true) return true
         stopDaemon()
+        // 必须先清后建：清理规则是「名字像守护进程、且不是自己或自己的孩子」，
+        // 建完再清会把自己刚起的进程一起杀掉。
+        killStaleSiblings()
 
         if (binary == null || binary.isEmpty()) {
             error = "应用没有传来二进制内容"
@@ -157,6 +160,50 @@ class KeytapUserService(private val context: Context) : Binder() {
         daemon = null
     }
 
+    /**
+     * 清理上一次安装/重启留下的孤儿守护进程。
+     *
+     * Shizuku 的用户服务进程**独立于应用生命周期**：应用被卸载重装、或进程被杀之后，
+     * 老的 `com.mori.screenhelper:keytap` 连同它的 `keytap serve` 子进程会变成 `ppid=1`
+     * 的孤儿，一直睡在 `epoll_wait` 里。每个孤儿都持有一个 `/dev/uinput` 虚拟触摸屏，
+     * 于是 `dumpsys input` 里会残留一串同名设备——实测累积到 **11 个**，全部带 uinput
+     * 的默认标识 `bus=0x0006 vendor=0x1234 product=0x5678`。
+     *
+     * 这比任何轨迹特征都容易被读到：反作弊枚举 `InputDevice` 就能看到重复的触摸屏，
+     * 而且 `vendor=0x1234 product=0x5678` 是所有 uinput 示例代码的默认值。
+     *
+     * 只杀「名字是本守护进程、且既不是自己也不是自己的孩子」的进程；`keytap serve`
+     * 由本进程启动时父 pid 就是自己，因此不会被误伤。
+     */
+    private fun killStaleSiblings() {
+        val self = android.os.Process.myPid()
+        val killed = runCatching {
+            val ps = ProcessBuilder("sh", "-c", "ps -A -o PID,PPID,NAME").start()
+            val lines = ps.inputStream.bufferedReader().use { it.readLines() }
+            ps.waitFor()
+            val targets = lines.mapNotNull { line ->
+                val columns = line.trim().split(WHITESPACE)
+                if (columns.size < 3) return@mapNotNull null
+                val pid = columns[0].toIntOrNull() ?: return@mapNotNull null
+                val parent = columns[1].toIntOrNull() ?: return@mapNotNull null
+                val name = columns[2]
+                val looksLikeDaemon = name == DAEMON_NAME || name.endsWith(SERVICE_NAME_SUFFIX)
+                val isSelf = pid == self || parent == self
+                if (looksLikeDaemon && !isSelf && pid > 1) pid else null
+            }
+            targets.forEach { pid ->
+                runCatching { ProcessBuilder("kill", "-9", pid.toString()).start().waitFor() }
+            }
+            targets
+        }.getOrElse {
+            Log.w(TAG, "stale keytap cleanup failed", it)
+            emptyList<Int>()
+        }
+        if (killed.isNotEmpty()) {
+            Log.i(TAG, "killed ${killed.size} stale keytap processes: $killed")
+        }
+    }
+
     private fun writeFrame(frame: String?) {
         if (!ready || frame.isNullOrEmpty()) return
         val w = daemonIn ?: return
@@ -203,5 +250,11 @@ class KeytapUserService(private val context: Context) : Binder() {
         const val DEFAULT_NAME = "fts_ts"
         const val DEFAULT_MAX_X = 119999
         const val DEFAULT_MAX_Y = 260799
+
+        /** 守护进程二进制名（`ps` 里显示为 `keytap`）。 */
+        const val DAEMON_NAME = "keytap"
+        /** Shizuku 用户服务进程名的后缀（完整名是 `<包名>:keytap`）。 */
+        const val SERVICE_NAME_SUFFIX = ":keytap"
+        val WHITESPACE = Regex("\\s+")
     }
 }

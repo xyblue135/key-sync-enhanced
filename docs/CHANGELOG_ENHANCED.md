@@ -2,6 +2,40 @@
 
 > 5.2–5.4.6 只写在提交信息里，本文件从 5.4.7 起恢复记录。历史查询用 `git log --oneline`。
 
+## 5.4.10-android16 — 2026-12-02
+
+### 问题（真机实测发现）
+
+在设备上 `dumpsys input` 数了一遍：**11 个同名 `fts_ts` 触摸屏**，全部是
+`bus=0x0006 vendor=0x1234 product=0x5678 version=0x0001`。
+
+- `0x1234/0x5678` 是所有 uinput 示例代码的默认值，等于写着「我是软件模拟的」；
+- 11 个同名设备本身也不存在任何真实机型会有的形态。
+
+根因不是代码逻辑，是**生命周期**：Shizuku 的用户服务进程独立于应用。应用卸载重装
+或进程被杀之后，老的 `com.mori.screenhelper:keytap` 及其 `keytap serve` 子进程变成
+`ppid=1` 的孤儿，一直睡在 `epoll_wait` 里；每个孤儿都持有自己的 `/dev/uinput` fd，
+设备就一直留在输入设备列表里。实测同样的孤儿进程也有 11 组。
+
+这条比任何轨迹特征都容易被读到：`InputDevice.getVendorId()/getProductId()` 是公开
+API，游戏枚举一遍输入设备就能看到重复的触摸屏和 uinput 默认标识。
+
+### 改动
+
+- `KeytapUserService.startDaemon()` 在**建新设备之前**先调用 `killStaleSiblings()`：
+  `ps -A -o PID,PPID,NAME` 里名字是 `keytap` 或以 `:keytap` 结尾、且既不是自己也不是
+  自己孩子的进程，一律 `kill -9`。必须"先清后建"，否则会把自己刚起的守护进程杀掉。
+- `UinputDaemon.stop()` 补发 `MSG_STOP`：只 unbind 不会回收设备，uinput 设备是守护
+  进程持有的 fd 建出来的，进程活着设备就一直在。
+
+### 遗留
+
+`bus/vendor/product` 仍是 uinput 默认值——它在 `keytap.c` 里是编译期常量
+（`usetup.id.bustype = BUS_VIRTUAL`），改成真实面板的 `bus=0x001c vendor=0x0000
+product=0x0000` 需要重新用 NDK 编译这个二进制。设备数量的问题本轮已解决。
+
+---
+
 ## 5.4.9-android16 — 2026-12-02
 
 ### 问题

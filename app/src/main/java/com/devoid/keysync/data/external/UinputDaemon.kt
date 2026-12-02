@@ -244,6 +244,9 @@ class UinputDaemon(private val context: Context) {
     data class TouchPoint(val id: Int, val x: Float, val y: Float)
 
     fun stop() {
+        // 先让用户服务关掉守护进程：uinput 设备是守护进程持有的 fd 建出来的，
+        // 进程活着设备就一直在 `dumpsys input` 里。只 unbind 不会回收它。
+        runCatching { messenger?.send(Message.obtain(null, MSG_STOP)) }
         ready = false
         messenger = null
         pendingParams = null

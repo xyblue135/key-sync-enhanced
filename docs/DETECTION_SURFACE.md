@@ -66,6 +66,8 @@
 | 3.5 | 权限组合 | `QUERY_ALL_PACKAGES` + 悬浮窗 + 安装 APK | 全在 | `QUERY_ALL_PACKAGES` 是游戏列表功能依赖 |
 | 3.6 | Shizuku / ADB | `Settings.Global.ADB_ENABLED`、`moe.shizuku.privileged.api` 可见性 | Shizuku 为本产品前提 | 见 README §8.0 / §8.1.3 |
 | 3.7 | 悬浮窗之外的窗口 | 焦点抢占、指针捕获 | 播放态 `requestFocus()` + `requestPointerCapture()` | 编辑态才可触摸 |
+| 3.8 | 残留的虚拟触摸屏 | 枚举 `InputDevice` 数同名设备 | 每次重装/重启都遗留一个孤儿守护进程 + 一个 uinput 设备；实测累积 11 个 | 5.4.10 起建新设备前先清理孤儿进程；`stop()` 补发 `MSG_STOP` |
+| 3.9 | 虚拟设备标识 | `getVendorId()/getProductId()/getVersion()` | `bus=0x0006 vendor=0x1234 product=0x5678`——uinput 示例代码的默认值 | **未解决**：常量写在 `keytap.c` 里，需要用 NDK 重编二进制；真实面板是 `bus=0x001c vendor=0x0000 product=0x0000` |
 
 ## 4. 已知未解决项
 
