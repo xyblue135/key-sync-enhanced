@@ -493,52 +493,16 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.titleMedium
                         )
-                        Text("${overlaySinkWidthDp}×${overlaySinkHeightDp} dp")
+                        Text("已停用")
                     }
                     Text(
-                        "播放态把悬浮窗缩成这一小块，放在你不会触碰的区域。" +
-                            "系统只会把这块区域内的触摸标记为「被遮挡」，其余屏幕不受影响；" +
-                            "编辑态仍然全屏，拖按键不受影响。",
+                        "缩窗会把整个绘制内容压进几十像素的盒子里，WASD 摇杆的落点由 Compose " +
+                            "按窗口尺寸实测，缩小后几何全错（按 W 会拉到状态栏）。" +
+                            "在把摇杆测量与窗口尺寸解耦之前，播放态保持全屏。" +
+                            "代价：下层窗口的触摸会带「被遮挡」标记。",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf("左上", "右上", "左下", "右下").forEachIndexed { index, label ->
-                            val selected = overlaySinkCorner == index
-                            TextButton(
-                                onClick = { onSetOverlaySinkCorner(index) },
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = if (selected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            ) { Text(if (selected) "● $label" else label) }
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("宽", style = MaterialTheme.typography.labelMedium)
-                        Slider(
-                            value = overlaySinkWidthDp.toFloat(),
-                            valueRange = 8f..480f,
-                            modifier = Modifier.weight(1f),
-                            onValueChange = {
-                                onSetOverlaySinkSize(it.roundToInt(), overlaySinkHeightDp)
-                            }
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("高", style = MaterialTheme.typography.labelMedium)
-                        Slider(
-                            value = overlaySinkHeightDp.toFloat(),
-                            valueRange = 8f..480f,
-                            modifier = Modifier.weight(1f),
-                            onValueChange = {
-                                onSetOverlaySinkSize(overlaySinkWidthDp, it.roundToInt())
-                            }
-                        )
-                    }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                     var showUinputConfirm by remember { mutableStateOf(false) }
                     Row(verticalAlignment = Alignment.CenterVertically) {

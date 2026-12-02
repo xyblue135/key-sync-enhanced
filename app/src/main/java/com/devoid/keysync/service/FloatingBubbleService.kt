@@ -138,7 +138,15 @@ class FloatingBubbleService : Service() {
          * Android 17 上唯一还能消除 `FLAG_WINDOW_IS_OBSCURED` 的手段。
          * 设为 false 可退回全屏窗口（保光标、但触摸会带遮挡标记）。
          */
-        private const val COMPACT_WINDOW_IN_PLAY = true
+        /**
+         * 播放态把悬浮窗缩到一个小矩形。
+         *
+         * **当前停用**：实测缩窗后整个 Compose 内容被塞进几十像素的盒子里，
+         * WASD 摇杆的 w/a/s/d 落点由 Compose 实测得出，在这样的小窗口里测出来的
+         * 几何全错——按 W 会注入到窗口附近，实际表现是拉出状态栏/导航栏。
+         * 要恢复这个功能，必须先把「摇杆几何测量」与「窗口尺寸」解耦。
+         */
+        private const val COMPACT_WINDOW_IN_PLAY = false
 
         val INTENT_EXTRA_PACAKAGE = "launchedPackageName"
 
