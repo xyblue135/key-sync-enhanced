@@ -36,3 +36,19 @@
     public static *** v(...);
     public static *** d(...);
 }
+
+# ---------------------------------------------------------------------------
+# Shizuku 用户服务
+# ---------------------------------------------------------------------------
+# KeytapUserService 不继承 Service，而是由 Shizuku 服务端按下面的方式实例化：
+#
+#   loadClass(className)
+#   getConstructor(Context.class) -> newInstance(context) -> (IBinder)
+#
+# 也就是**只能通过反射使用**。R8 看不到任何代码调用它，会把 (Context) 构造器
+# 裁掉并给类改名，运行期就变成
+#   InstantiationException: java.lang.Class<f2.h1> cannot be instantiated
+# 因此这里必须同时保留类名与构造器。
+-keep class com.devoid.keysync.service.KeytapUserService {
+    public <init>(android.content.Context);
+}

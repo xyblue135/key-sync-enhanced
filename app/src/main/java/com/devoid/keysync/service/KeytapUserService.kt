@@ -1,13 +1,14 @@
 package com.devoid.keysync.service
 
-import android.app.Service
-import android.content.Intent
+import android.content.Context
+import android.os.Binder
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.Parcel
 import android.util.Log
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -18,21 +19,33 @@ import java.io.OutputStreamWriter
 /**
  * 运行在 **Shizuku shell 进程**里的用户服务，负责内核级触摸注入。
  *
- * Shizuku API 13 起移除了 `Shizuku.newProcess`，应用无法直接起 shell 进程；
- * 官方替代是 `Shizuku.bindUserService(...)`：把本 Service 绑定到 Shizuku 的
- * shell（uid 2000）进程里执行。于是这里拥有 shell 身份，可以：
+ * ## 为什么继承 `Binder` 而不是 `Service`
  *
- * 1. 把随包的 `keytap` 可执行文件复制到 `/data/local/tmp`（shell 可写、允许执行）
- * 2. 以 shell 身份启动它，由它通过 `/dev/uinput` 建立真实的内核触摸设备
- * 3. 持续把应用发来的触摸帧写进守护进程的 stdin
+ * Shizuku 13.x 的服务端启动逻辑（反编译自设备上的 `ShizukuServiceStarter`）是：
  *
- * 设备侧能力已单独验证：建出的设备在系统中表现为 `IsVirtualDevice=false`、
- * `Classes: TOUCH|TOUCH_MT`，应用侧收到真实分配的 deviceId 与内核时间戳。
+ * ```
+ * loadClass(className)
+ * getConstructor(Context.class)
+ *   ├─ 存在 → newInstance(context) → check-cast IBinder
+ *   └─ 不存在 → newInstance()      → check-cast IBinder
+ * ```
  *
- * 注意：本类会被加载进 Shizuku 的进程，**不能引用应用内的单例或全局状态**，
- * 一切输入都通过 [Messenger] 传递。
+ * 也就是**被加载的类本身必须是一个 `IBinder`**，并且优先使用 `(Context)` 构造器。
+ * 继承 `Service` 会两个分支都失败（`Service` 不是 `IBinder`），实测抛
+ * `ClassCastException: ... cannot be cast to android.os.IBinder`。
+ *
+ * 因此这里继承 [Binder]，由构造器接收 Shizuku 传入的应用 Context，并把
+ * `onTransact` 委托给内部 [Messenger]，客户端即可用 `Messenger(binder)` 直接收发。
+ *
+ * ## 为什么能碰 /dev/uinput
+ *
+ * 本类被 Shizuku 加载进 **shell（uid 2000）** 进程执行，而 shell 属于 `uhid` 组、
+ * 且 SELinux 允许它写 `/dev/uinput`。于是这里可以建立一个**真实的内核输入设备**，
+ * 事件的 deviceId、时间戳、历史采样都由内核与 InputReader 产生。
+ *
+ * **不需要 root。**
  */
-class KeytapUserService : Service() {
+class KeytapUserService(private val context: Context) : Binder() {
 
     private var daemon: Process? = null
     private var daemonIn: BufferedWriter? = null
@@ -61,16 +74,11 @@ class KeytapUserService : Service() {
         }
     }
 
-    private val messenger by lazy { Messenger(handler) }
+    private val messenger = Messenger(handler)
 
-    override fun onBind(intent: Intent?): IBinder? {
-        Log.i(TAG, "user service bound (uid=${android.os.Process.myUid()})")
-        return messenger.binder
-    }
-
-    override fun onDestroy() {
-        stopDaemon()
-        super.onDestroy()
+    /** 客户端用 `Messenger(binder)` 发送消息，因此把 transact 转交给内部 Messenger。 */
+    override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+        return messenger.binder.transact(code, data, reply, flags)
     }
 
     /**
@@ -126,9 +134,8 @@ class KeytapUserService : Service() {
         daemonIn = BufferedWriter(OutputStreamWriter(proc.outputStream))
         ready = true
         error = null
-        Log.i(TAG, "keytap ready: name=$deviceName raw=${maxX}x$maxY")
+        Log.i(TAG, "keytap ready: name=$deviceName raw=${maxX}x$maxY uid=${android.os.Process.myUid()}")
 
-        // 把守护进程的应答读干净，避免管道写满把它阻塞住。
         Thread({
             runCatching { while (reader.readLine() != null) Unit }
         }, "keytap-drain").apply { isDaemon = true }.start()
@@ -159,15 +166,13 @@ class KeytapUserService : Service() {
     }
 
     private fun reply(msg: Message, ok: Boolean, message: String?) {
-        val replyTo = msg.replyTo ?: return
+        val replyTo: Messenger = msg.replyTo ?: return
         val data = Bundle().apply {
             putBoolean(KEY_OK, ok)
             message?.let { putString(KEY_ERROR, it) }
         }
         runCatching {
-            val m = Message.obtain(null, MSG_REPLY)
-            m.data = data
-            replyTo.send(m)
+            replyTo.send(Message.obtain(null, MSG_REPLY).apply { this.data = data })
         }
     }
 

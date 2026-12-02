@@ -104,7 +104,9 @@ class UinputDaemon(private val context: Context) {
 
     private val args: Shizuku.UserServiceArgs by lazy {
         Shizuku.UserServiceArgs(ComponentName(context.packageName, KeytapUserService::class.java.name))
-            .daemon(true)
+            // daemon 模式在部分 Shizuku 版本上会走另一条期望 IBinder 的分支，
+            // 实测报 ClassCastException，因此使用普通（非 daemon）绑定。
+            .daemon(false)
             .processNameSuffix("keytap")
             .tag(TAG)
             .version(VERSION)
@@ -194,17 +196,15 @@ class UinputDaemon(private val context: Context) {
      *
      * 用户服务跑在 shell 进程里，读不到应用私有目录；而 `/data/local/tmp`
      * 应用又写不进去。外部目录是两个身份都能访问的中间点。
+     *
+     * 二进制放在 assets 而不是 jniLibs：现代 AGP 默认 `extractNativeLibs=false`，
+     * 原生库不会解压到 `nativeLibraryDir`，从那里读必然拿不到文件。
      */
     private fun deployBinary() {
         val dir = context.getExternalFilesDir(null) ?: context.filesDir
         val target = File(dir, BINARY_NAME)
-        val source = File(context.applicationInfo.nativeLibraryDir, "lib$BINARY_NAME.so")
-        if (!source.exists()) {
-            Log.w(TAG, "packaged binary missing: ${source.absolutePath}")
-            return
-        }
         runCatching {
-            source.inputStream().use { input ->
+            context.assets.open(BINARY_NAME).use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
             }
             target.setReadable(true, false)
