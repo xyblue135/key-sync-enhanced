@@ -556,6 +556,19 @@ class EventHandler(
     /** 摇杆范围倍数：触点推出的距离乘上它（按钮设置里可配，1f = 与布局一致）。 */
     @Volatile
     var wasdRangeScale = 1f
+
+    /**
+     * 方向随机偏移（度）：在 8 向目标角度上再随机偏这么多。
+     *
+     * 摇杆只有 8 个方向点，无论怎么抖动，落点都围绕这 8 个角度；真人是连续角度。
+     * 加一个可调偏移就能把 8 向抹成连续方向，但幅度太大会让「按 W 斜着走」，
+     * 所以放在齿轮里 0–20° 可调，默认 4°。
+     */
+    @Volatile
+    var wasdAngleJitterDeg = 4f
+
+    /** 本次按压段的方向偏移（弧度），换向时重新采样一次，按住期间稳定。 */
+    private var pressAngleJitter = 0f
     private var wasdJitterJob: Job? = null
     private var wasdTransitionJob: Job? = null
     /** 松开全部方向键后的回中协程；新方向按下时会取消它，直接接弧。 */
@@ -1093,6 +1106,8 @@ class EventHandler(
             // 建路径时用的强度，用来按衰减比例把整条路径朝意图点收缩。
             var pathSway = 0f
             var index = 0
+            // 乱线播完之后进入「静止 / 调一次推力」的长期阶段，下一次调整的时刻。
+            var thrustNextAt = 0L
             while (isActive && wasdHumanization) {
                 if (!wasdHumanization) break
                 // 简易模式 / 强度归零 / 按住够久已经衰减到停止时，没有可播的路径，
@@ -1109,12 +1124,32 @@ class EventHandler(
                 // 当前时刻的强度：按住越久越小，换向后重新变大。
                 val sway = swayFor(mask)
                 if (sway <= SWAY_DEAD_THRESHOLD) {
-                    // 已经静止：不再推点，只等下一条路径/下一次换向。
-                    delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
+                    // 乱线已经收敛：进入真人的「长期按住」形态——大部分时间静止，
+                    // 偶尔调整一次推力（走→跑→微调），而不是一直抖或一直不动。
                     path = emptyList()
                     pathCenter = null
+                    val now = SystemClock.uptimeMillis()
+                    if (thrustNextAt == 0L) {
+                        thrustNextAt = now + Random.nextLong(THRUST_IDLE_MIN_MS, THRUST_IDLE_MAX_MS + 1)
+                        delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
+                        continue
+                    }
+                    if (now < thrustNextAt) {
+                        // 静止段：一个字节都不发。
+                        delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
+                        continue
+                    }
+                    // 调整一次推力：方向不变，半径在 0.95–1.05 之间重新取一个值。
+                    // 真人推住摇杆时力度本来就在这个量级上变，而且不会每次移动都重来。
+                    val scale = THRUST_MIN_SCALE +
+                        Random.nextFloat() * (THRUST_MAX_SCALE - THRUST_MIN_SCALE)
+                    val base = baseTarget - center
+                    joystickMotion.jitter(pointerId, mask, center + base * scale)
+                    thrustNextAt = now + Random.nextLong(THRUST_IDLE_MIN_MS, THRUST_IDLE_MAX_MS + 1)
+                    delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
                     continue
                 }
+                thrustNextAt = 0L
                 if (path.isEmpty() || pathCenter != center) {
                     pathSway = sway
                     path = buildScribblePath(center, baseTarget, sway)
@@ -1653,6 +1688,10 @@ class EventHandler(
             }
             val maxAngleDeg = if (sprinting) SPRINT_LANDING_ANGLE_DEG else WALK_LANDING_ANGLE_DEG
             pressLandingAngle = (Random.nextFloat() * 2f - 1f) * maxAngleDeg * (Math.PI.toFloat() / 180f)
+            // 方向偏移：把 8 向的离散角度抹成连续方向。每次换向重新采样一次，
+            // 按住期间保持稳定（否则方向会一直漂，人没法瞄准）。
+            pressAngleJitter = (Random.nextFloat() * 2f - 1f) * wasdAngleJitterDeg *
+                (Math.PI.toFloat() / 180f)
             // 新按压段从「无额外摆动」开始，随后由 advanceSway() 缓慢漂移。
             swayPhase = 0f
             swayPhaseTarget = 0f
@@ -1663,8 +1702,10 @@ class EventHandler(
         }
         val nominal = entry.center!!.let { center ->
             val delta = (entry.position - center) * (pressVariation * pressLandingScale * wasdRangeScale)
-            val cosA = cos(pressLandingAngle)
-            val sinA = sin(pressLandingAngle)
+            // 先叠方向偏移（8 向 → 连续角度），再叠落点角度抖动。
+            val angle = pressAngleJitter + pressLandingAngle
+            val cosA = cos(angle)
+            val sinA = sin(angle)
             center + Offset(delta.x * cosA - delta.y * sinA, delta.x * sinA + delta.y * cosA)
         }
         val target = if (wasdHumanization) {
@@ -2439,6 +2480,7 @@ class EventHandler(
         // 那会让起按点又变回「摇杆正中心一个像素」。
         if (joystickRadius > 1f) wasdCenterJitterPx = joystickRadius * (percent / 100f)
         wasdRangeScale = item.rangeScale.coerceIn(0.3f, 2f)
+        wasdAngleJitterDeg = item.angleJitterDeg.coerceIn(0f, 20f)
         wasdMap[MASK_W] = KeyMap(position = item.w, center = item.center)
         wasdMap[MASK_A] = KeyMap(position = item.a, center = item.center)
         wasdMap[MASK_S] = KeyMap(position = item.s, center = item.center)
@@ -2781,5 +2823,13 @@ class EventHandler(
         /** 反向切换「抬指重按」的空档：18–40ms（真人抬指再按的最快节奏）。 */
         const val LIFT_GAP_MIN_MS = 18L
         const val LIFT_GAP_RANGE_MS = 22L
+
+        /** 长期按住时的静止段：0.4–1.6s 一个字节都不发。 */
+        const val THRUST_IDLE_MIN_MS = 400L
+        const val THRUST_IDLE_MAX_MS = 1600L
+
+        /** 静止段之后单次推力调整的倍率范围（相对意图半径）。 */
+        const val THRUST_MIN_SCALE = 0.95f
+        const val THRUST_MAX_SCALE = 1.05f
     }
 }

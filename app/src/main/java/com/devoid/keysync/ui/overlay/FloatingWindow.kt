@@ -617,7 +617,24 @@ fun ItemsContainer(
                 var rangeScale by remember(target.id) {
                     mutableFloatStateOf(target.rangeScale.coerceIn(0.3f, 2f))
                 }
+                var angleJitter by remember(target.id) {
+                    mutableFloatStateOf(target.angleJitterDeg.coerceIn(0f, 20f))
+                }
                 Column(Modifier.padding(24.dp).widthIn(min = 240.dp)) {
+                    Text("方向随机偏移", style = MaterialTheme.typography.titleMedium)
+                    Text("±${String.format("%.1f", angleJitter)}°（每次换向重新采样）")
+                    Slider(
+                        value = angleJitter.coerceIn(0f, 20f),
+                        onValueChange = { angleJitter = it },
+                        valueRange = 0f..20f,
+                    )
+                    Text(
+                        "摇杆只有 8 个方向点，落点永远围绕这 8 个角度；真人是连续角度。" +
+                            "给目标方向加偏移就能把 8 向抹成连续方向。" +
+                            "但调太大时按 W 会明显斜着走（还会掉速度），建议 3–8°。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.size(12.dp))
                     Text("WASD 摇杆范围", style = MaterialTheme.typography.titleMedium)
                     Text("范围倍数：${String.format("%.2f", rangeScale)}×（1.00 = 与按键布局一致）")
                     Slider(
@@ -683,6 +700,7 @@ fun ItemsContainer(
                                 target.sprintForwardDistance = forward
                                 target.sprintSideDistance = side
                                 target.centerJitterPercent = centerJitter.roundToInt().coerceIn(0, 150)
+                                target.angleJitterDeg = angleJitter.coerceIn(0f, 20f)
                                 target.rangeScale = rangeScale.coerceIn(0.3f, 2f)
                                 configuringWasd = null
                                 wasdSprintPreview = null

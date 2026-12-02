@@ -69,6 +69,14 @@ data class VariableKey(
          */
         var centerJitterPercent: Int = 15,
         /**
+         * 方向随机偏移（度）：在 WASD 组合算出的目标角度上再随机偏这么多。
+         *
+         * 摇杆只有 8 个方向点（W/A/S/D + 四个斜向），落点永远围绕这 8 个角度——
+         * 真人是连续角度。给目标方向加一个可调偏移就能把 8 向抹成连续方向；
+         * 但幅度太大时按 W 会明显斜着走，所以做成 0–20° 可调。
+         */
+        var angleJitterDeg: Float = 4f,
+        /**
          * 摇杆范围倍数：触点相对中心推出的距离乘上它。
          * 1f = 与按键布局一致；>1 更靠外（更容易触发满速），<1 更靠内。
          */
@@ -78,7 +86,7 @@ data class VariableKey(
         override fun copy(id: Int, position: Offset): DraggableItem =
             WASDGroup(
                 id, position, scale, sprintScale, center, w, a, s, d,
-                sprintForwardDistance, sprintSideDistance, centerJitterPercent, rangeScale, anchorPosition,
+                sprintForwardDistance, sprintSideDistance, centerJitterPercent, angleJitterDeg, rangeScale, anchorPosition,
             )
     }
 
