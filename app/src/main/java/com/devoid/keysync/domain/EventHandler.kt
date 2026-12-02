@@ -749,18 +749,31 @@ class EventHandler(
         val startRadius = (start - center).getDistance()
         val endRadius = (end - center).getDistance()
         val hasRadius = startRadius > 1f && endRadius > 1f
-        // A↔D / W↔S 这类接近 180° 的反向切换不能贴外圈走：
-        // 贴圈会经过正上/正下（或正左/正右），表现为「横移时突然往前窜一下」。
-        // 反向切换改为穿过中心附近、只带 5%–9% 半径侧弯的浅弧，既不是直线也不会甩出去。
+        // A↔D / W↔S 这类接近 180° 的反向切换。
+        //
+        // 旧实现**只会**走一种走法：穿过中心附近、侧弯 5%–9% 的浅弧，侧弯方向随机。
+        // 于是反复来回切之后，同一对手指痕迹永远重叠在同一条（镜像的）弧上——
+        // 水平一对 + 垂直一对叠起来，就是一眼能认出来的「圆弧环 + 四芒星」。
+        //
+        // 现在三种走法随机选，比例大致 3:4:3：
+        // - LIFT  抬指重按：真人快速反向最常见的方式，轨迹直接断开，最不像机器；
+        // - RIM   贴着外圈从上方/下方绕过去：保持推力的真实行为；
+        // - CROSS 穿心浅弧：深度在 3%–22% 弦长之间随机，不再是一条固定的弧。
         val opposite = turn >= OPPOSITE_TURN_RAD
-        // 有半径且不是同向推杆时才贴圈画弧；从中心起按仍是贝塞尔，但弯得更明显。
-        val useArc = hasRadius && turn >= SMALL_TURN_RAD && !opposite
+        val route = if (opposite) pickOppositeRoute() else OppositeRoute.CROSS
+        if (opposite && route == OppositeRoute.LIFT) {
+            startWasdLiftTransition(pointerId, mask, center, end)
+            return
+        }
+        // 有半径且不是同向推杆时才贴圈画弧；反向切换里只有 RIM 走外圈。
+        val useArc = hasRadius && turn >= SMALL_TURN_RAD &&
+            (!opposite || route == OppositeRoute.RIM)
         val bowSign = if (Random.nextBoolean()) 1f else -1f
         // 弧线内切幅度、弯曲方向和时长每次都独立随机，避免所有回路叠成一朵对称的花。
         val arcScale = if (useArc) 0.86f + Random.nextFloat() * 0.10f else 1f
         val bowRatio = when {
             useArc -> 0f
-            opposite -> 0.10f + Random.nextFloat() * 0.08f       // 反向切换：浅弧过中心
+            opposite -> 0.03f + Random.nextFloat() * 0.19f       // 反向：深度随机 3%–22% 弦长
             starting -> 0.25f + Random.nextFloat() * 0.15f        // 近处起按，弯一小段
             !hasRadius -> 0.38f + Random.nextFloat() * 0.14f      // 从中心起按
             else -> 0.22f + Random.nextFloat() * 0.20f            // Shift 推杆/同轴换向
@@ -824,6 +837,50 @@ class EventHandler(
     private fun bezierPoint(start: Offset, control: Offset, end: Offset, t: Float): Offset {
         val u = 1f - t
         return start * (u * u) + control * (2f * u * t) + end * (t * t)
+    }
+
+    /** 反向切换（A↔D / W↔S）的三种走法。 */
+    private enum class OppositeRoute { CROSS, RIM, LIFT }
+
+    /**
+     * 反向切换按 3:4:3 抽走法。
+     *
+     * 为什么要随机：任何**单一**走法只要反复出现，都会在轨迹图上叠出一条固定的线。
+     * 三种走法的形态差异很大（断开 / 外圈弧 / 穿心浅弧），堆量后才会散开。
+     */
+    private fun pickOppositeRoute(): OppositeRoute {
+        val roll = Random.nextFloat()
+        return when {
+            roll < 0.30f -> OppositeRoute.LIFT
+            roll < 0.70f -> OppositeRoute.RIM
+            else -> OppositeRoute.CROSS
+        }
+    }
+
+    /**
+     * 抬指重按：先松开摇杆触点，隔 18–40ms 再在新方向的随机出发点按下。
+     *
+     * 真人快速反向（例如左横移立刻改右横移）最常见的动作就是抬一下手指再按下去，
+     * 而不是贴着屏幕滑一条弧。轨迹上因此是**断开的两段**，不会和上一次的反向痕迹
+     * 重叠成同一个图案。
+     */
+    private fun startWasdLiftTransition(
+        pointerId: Int,
+        mask: Int,
+        center: Offset,
+        end: Offset,
+    ) {
+        stopWasdJitter()
+        // mask = 0 会让 JoystickMotion 释放触点并清空状态，下一次 update 就会重新 start。
+        joystickMotion.update(pointerId, 0, Offset.Zero, Offset.Zero)
+        val generation = wasdGeneration
+        wasdTransitionJob = motionScope.launch {
+            delay(LIFT_GAP_MIN_MS + Random.nextLong(0L, LIFT_GAP_RANGE_MS + 1))
+            if (!isActive || generation != wasdGeneration) return@launch
+            // 重新按下：DOWN 落在「回中/出发圆」内的随机点，再推到目标。
+            val down = randomPressStart(center, end)
+            joystickMotion.update(pointerId, mask, center, end, downPoint = down)
+        }
     }
 
     /**
@@ -2712,5 +2769,9 @@ class EventHandler(
 
         /** 低于这个强度就不再推点：继续推只会把推动方向带偏。 */
         const val SWAY_DEAD_THRESHOLD = 0.004f
+
+        /** 反向切换「抬指重按」的空档：18–40ms（真人抬指再按的最快节奏）。 */
+        const val LIFT_GAP_MIN_MS = 18L
+        const val LIFT_GAP_RANGE_MS = 22L
     }
 }
