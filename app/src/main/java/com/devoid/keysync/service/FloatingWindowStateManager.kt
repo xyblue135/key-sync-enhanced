@@ -3,8 +3,10 @@ package com.devoid.keysync.service
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Resources
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
+import android.view.Display
 import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -47,6 +49,7 @@ import com.devoid.keysync.domain.KEYCODE_RMC
 import com.devoid.keysync.domain.KEYCODE_SCROLL_DOWN
 import com.devoid.keysync.domain.KEYCODE_SCROLL_UP
 import com.devoid.keysync.data.external.ShizukuSystemServerAPi
+import com.devoid.keysync.domain.injection.InputCadence
 import com.devoid.keysync.domain.injection.TouchDeviceResolver
 import com.devoid.keysync.model.Profile
 import com.devoid.keysync.model.ExtraTapPoint
@@ -155,6 +158,15 @@ class FloatingWindowStateManager @Inject constructor(
 
     /** WASD 方向晃动幅度 1–100，独立于整体强度。 */
     val wasdSway = MutableStateFlow(50f)
+
+    /**
+     * 注入采样率（Hz），0 = 跟随当前显示刷新率。
+     *
+     * 触摸上报率由面板决定、通常与刷新率同频；我们的注入频率是自己定的，
+     * 一旦和当前刷新率对不上，轨迹在时间轴上的采样密度就会和真机不一致。
+     * 见 [com.devoid.keysync.domain.injection.InputCadence]。
+     */
+    val inputReportHz = MutableStateFlow(0)
 
     /**
      * 每个方向的偏移系数（0–2），与 [wasdSway] 相乘。
@@ -519,6 +531,11 @@ class FloatingWindowStateManager @Inject constructor(
             wasdSway.value =
                 (dataStoreManager.getInt(DataStoreManager.WASD_SWAY).first() ?: 50)
                     .coerceIn(1, 100).toFloat()
+            inputReportHz.value =
+                (dataStoreManager.getInt(DataStoreManager.INPUT_REPORT_HZ).first() ?: 0)
+                    .coerceIn(0, InputCadence.MAX_HZ)
+            applyInputCadence()
+            registerDisplayListener()
             wasdSwayW.value =
                 (dataStoreManager.getInt(DataStoreManager.WASD_SWAY_W).first() ?: 45)
                     .coerceIn(0, 200) / 100f
@@ -2670,6 +2687,7 @@ class FloatingWindowStateManager @Inject constructor(
             wasdSwayD.value,
             wasdSwayDiagonal.value,
         )
+        applyInputCadence()
         eventHandler.recenterMinIntervalMs = aimRecenterIntervalMs.value.toLong()
         eventHandler.fireFreeAimEnabled = fireFreeAim.value
     }
@@ -2750,8 +2768,52 @@ class FloatingWindowStateManager @Inject constructor(
         scope.launch { dataStoreManager.save(DataStoreManager.WASD_SWAY, clamped.roundToInt()) }
     }
 
-    /** 每方向偏移系数（0–2）：只影响该方向的乱线幅度。 */
-    fun setWasdSwayScales(w: Float, a: Float, s: Float, d: Float, diagonal: Float) {
+    fun setInputReportHz(hz: Int) {
+        val clamped = hz.coerceIn(0, InputCadence.MAX_HZ)
+        inputReportHz.value = clamped
+        applyInputCadence()
+        scope.launch { dataStoreManager.save(DataStoreManager.INPUT_REPORT_HZ, clamped) }
+    }
+
+    /** 当前显示的刷新率（Hz）。取不到时用兜底值。 */
+    private fun currentDisplayHz(): Float {
+        return runCatching {
+            val manager = context.getSystemService(DisplayManager::class.java) ?: return@runCatching 0f
+            manager.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate ?: 0f
+        }.getOrDefault(0f)
+    }
+
+    /**
+     * 把「显示刷新率 / 用户指定」换算成注入采样间隔并交给事件处理器。
+     *
+     * 触摸上报率由面板决定、通常与刷新率同频；注入频率由我们自己决定，
+     * 两者对不上时轨迹的时间轴密度就和真机不同（见 InputCadence 的注释）。
+     */
+    fun applyInputCadence() {
+        val hz = InputCadence.resolveHz(currentDisplayHz(), inputReportHz.value)
+        eventHandler.updateInputCadence(hz)
+    }
+
+    /** 显示刷新率变化（游戏请求切换 display mode、系统改刷新率）时重新对齐。 */
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) applyInputCadence()
+        }
+    }
+
+    private fun registerDisplayListener() {
+        runCatching {
+            context.getSystemService(DisplayManager::class.java)
+                ?.registerDisplayListener(displayListener, null)
+            displayListenerRegistered = true
+        }
+    }
+
+    private var displayListenerRegistered = false
+
+    /** 每方向偏移系数（0–2）：只影响该方向的乱线幅度。 */    fun setWasdSwayScales(w: Float, a: Float, s: Float, d: Float, diagonal: Float) {
         wasdSwayW.value = w.coerceIn(0f, 2f)
         wasdSwayA.value = a.coerceIn(0f, 2f)
         wasdSwayS.value = s.coerceIn(0f, 2f)
@@ -3424,6 +3486,13 @@ class FloatingWindowStateManager @Inject constructor(
 
     fun onDestroy() {
         _isEditMode.value = false
+        if (displayListenerRegistered) {
+            runCatching {
+                context.getSystemService(DisplayManager::class.java)
+                    ?.unregisterDisplayListener(displayListener)
+            }
+            displayListenerRegistered = false
+        }
         // Drag operations mutate the runtime item objects directly. Persist
         // once more before the overlay disappears so a service stop does not
         // lose the last positioning edit.

@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.nativeKeyCode
+import com.devoid.keysync.domain.injection.InputCadence
 import com.devoid.keysync.domain.injection.IntervalSampler
 import com.devoid.keysync.domain.injection.LandingAnchor
 import com.devoid.keysync.domain.injection.WheelOrbit
@@ -578,6 +579,21 @@ class EventHandler(
 
     /** 本次按压段的方向偏移（弧度），换向时重新采样一次，按住期间稳定。 */
     private var pressAngleJitter = 0f
+
+    /**
+     * 注入采样间隔（ms），由当前显示刷新率决定（见 [InputCadence]）。
+     *
+     * 摇杆按住、静止段噪声、换向过渡的步进都用它——它们必须和真机面板的上报节奏
+     * 一致，否则轨迹在时间轴上的密度与真实手指不同。
+     */
+    @Volatile
+    var inputSampleStepMs = 8L
+        private set
+
+    /** 由状态管理器按当前刷新率调用。 */
+    fun updateInputCadence(hz: Int) {
+        inputSampleStepMs = InputCadence.stepMs(hz)
+    }
     private var wasdJitterJob: Job? = null
     private var wasdTransitionJob: Job? = null
     /** 松开全部方向键后的回中协程；新方向按下时会取消它，直接接弧。 */
@@ -830,7 +846,7 @@ class EventHandler(
             (0.85f + Random.nextFloat() * 0.30f)).toInt()
             .coerceIn(MIN_WASD_TRANSITION_MS, MAX_WASD_TRANSITION_MS)
         // 步数只服务采样密度，不再反向决定总时长（旧的 6ms 下限会把 60ms 拖成 108ms）。
-        val steps = WasdTransitionPlan.steps(duration, pathLength)
+        val steps = WasdTransitionPlan.steps(duration, pathLength, inputSampleStepMs)
         val generation = wasdGeneration
         wasdTransitionJob = motionScope.launch {
             val startedAt = SystemClock.uptimeMillis()
@@ -1166,7 +1182,7 @@ class EventHandler(
                     delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
                     continue
                 }
-                delay(WasdScribblePath.STEP_MS)
+                delay(inputSampleStepMs)
                 // 过渡弧线正在铺开时不要插乱线，否则会把弧线拽乱。
                 if (wasdTransitionJob?.isActive == true) continue
                 // 只拖 current 触点，绝不 reanchor（见 JoystickMotion.jitter）。
@@ -1191,7 +1207,7 @@ class EventHandler(
                         val nx = (Random.nextFloat() * 2f - 1f) * IDLE_NOISE_PX
                         val ny = (Random.nextFloat() * 2f - 1f) * IDLE_NOISE_PX
                         joystickMotion.jitter(pointerId, mask, baseTarget + Offset(nx, ny))
-                        delay(IDLE_NOISE_STEP_MS)
+                        delay(inputSampleStepMs)
                         continue
                     }
                     // A1：一次「微调动作」= 3–8 帧连续小摆动，而不是一帧跳变。

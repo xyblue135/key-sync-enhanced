@@ -207,6 +207,8 @@ fun SettingsScreen(
     wasdJitterMinMs: Int = 200,
     wasdJitterMaxMs: Int = 300,
     wasdSway: Float = 50f,
+    inputReportHz: Int = 0,
+    onSetInputReportHz: (Int) -> Unit = {},
     wasdSwayW: Float = 0.45f,
     wasdSwayA: Float = 1f,
     wasdSwayS: Float = 1f,
@@ -684,6 +686,46 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("自动跟随屏幕刷新率", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "注入触点的上报节奏。触摸面板的上报率通常与刷新率同频，" +
+                                    "注入频率对不上时轨迹在时间轴上会明显偏稀。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = inputReportHz == 0,
+                            onCheckedChange = { auto ->
+                                onSetInputReportHz(if (auto) 0 else 120)
+                            }
+                        )
+                    }
+                    if (inputReportHz == 0) {
+                        Text(
+                            "当前按显示刷新率自动对齐（本机 120Hz → 每 8ms 一个采样）。",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "采样率",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text("${inputReportHz} Hz")
+                        }
+                        Slider(
+                            value = inputReportHz.toFloat().coerceIn(60f, 240f),
+                            valueRange = 60f..240f,
+                            steps = 17,
+                            onValueChange = { onSetInputReportHz(it.roundToInt()) }
+                        )
+                    }
                 }
                     }
                     if (page == 3 && detail in setOf(

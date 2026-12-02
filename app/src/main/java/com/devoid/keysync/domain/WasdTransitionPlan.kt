@@ -22,9 +22,10 @@ object WasdTransitionPlan {
     private const val MIN_STEPS = 2
     private const val MAX_STEPS = 40
 
-    fun steps(durationMs: Int, pathLength: Float): Int {
+    fun steps(durationMs: Int, pathLength: Float, stepMs: Long = TARGET_STEP_MS.toLong()): Int {
         val duration = durationMs.coerceAtLeast(1)
-        val byTime = ceil(duration / TARGET_STEP_MS).toInt()
+        val target = stepMs.coerceAtLeast(1L).toFloat()
+        val byTime = ceil(duration / target).toInt()
         val byPath = if (pathLength > 0f) {
             ceil(pathLength / MAX_SEGMENT_PX).toInt()
         } else 0
