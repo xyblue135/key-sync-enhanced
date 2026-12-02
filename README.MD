@@ -554,6 +554,8 @@ DataStore 文件名为 `app_configurations`，键定义集中在 `DataStoreManag
 
 ## 7. 与下一个 AI 的协作建议
 
+- **先读根目录的 [`AI交接文档.txt`](AI交接文档.txt)**。那里有完整背景、当前状态、红线清单、待办优先级和操作手册；本 README 只管代码结构。
+- uinput 辅助程序的源码与构建说明在 [`tools/keytap/`](tools/keytap/README.md)（构建命令已验证可逐字节复现）。
 - **先 `Read` 再改**。状态耦合很重（`FloatingWindowStateManager` 946 行、`EventHandler` 856 行），凭猜测改动的代价很高。
 - 涉及坐标 / 布局基准 / 预设加载 → 回看第 5 节。
 - 涉及 WASD / 开火 / 注入触点 → 回看第 6.1 节。

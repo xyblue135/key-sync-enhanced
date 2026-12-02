@@ -1,0 +1,292 @@
+================================================================================
+AI 交接文档 —— KeySync Enhanced（屏幕助手 / 三角洲行动 键鼠映射）
+最后更新：2026-12-02 18:00（版本 5.4.11-android16）
+本文档写给「下一个接手这个项目的 AI」。读完这一页你应该知道：用户要什么、
+现在做到哪、哪些是红线、下一步该动哪。
+================================================================================
+
+
+一、一句话说清楚我们在干什么
+--------------------------------------------------------------------------------
+用户在手机上用「键盘 + 鼠标」玩《三角洲行动》，需要一个能把键鼠输入翻译成
+触摸输入的工具。这个工具已经改造成一个 Android 应用（KeySync 的魔改分支），
+当前的主线目标不是"加功能"，而是：
+
+    **把被游戏反作弊检测出来的风险压到最低，同时不牺牲跟手性。**
+
+也就是说：技术难点从"能不能用"变成了"用起来像不像真人"。所有改动都要先问
+一句——这会不会多留一条判据给对面读？
+
+
+二、项目位置与身份
+--------------------------------------------------------------------------------
+仓库：      D:\2document\00_github\key-sync-enhanced
+远端：      github.com:xyblue135/key-sync-enhanced（分支 master）
+gh CLI：    已认证为 xyblue135，可直接 gh run list / gh release list
+
+应用名：    屏幕助手
+applicationId：com.mori.screenhelper     ← 故意中性化，README §1.0 有说明
+namespace：  com.devoid.keysync          ← 保持不动（决定源码路径与 R 类，不参与系统身份）
+当前版本：  5.4.11-android16 / versionCode 134
+minSdk 29，targetSdk 36
+
+⚠ namespace 与 applicationId 不一致是**有意设计**。不要为了"整洁"去改 namespace，
+   那会导致全项目包路径搬迁。
+
+文档位置：仓库根目录的 AI交接文档.txt（本文件）；uinput 辅助程序的 C 源码已从
+    临时工作目录收进仓库：tools/keytap/（含构建说明 tools/keytap/README.md）。
+
+
+三、用户是谁、要什么、什么不能碰
+--------------------------------------------------------------------------------
+3.1 明确要求（不要违背）
+  - **不用 root**。只用 Shizuku 提供的 shell（uid 2000）权限。用户原话："产品不
+    考虑 root 的相关东西"。任何"root 会更好"的方案只允许写进文档，不许实现。
+  - 极在意**跟手性**：拒绝任何在输入路径上引入延迟的实现（见第六节红线）。
+  - 每个功能必须有**独立开关**，可按需启用/禁用；强度要有滑杆。
+  - 功能迭代用**版本号推进**：一次改一个主题，升 versionCode，打 tag，跑 CI。
+  - 中文沟通。不要反问他"要不要我继续"，直接做完再说结果。
+  - 文档必须同步：docs/CHANGELOG_ENHANCED.md、docs/DETECTION_SURFACE.md、README.MD。
+  - 改完必须装到真机让他自己试，并告诉他验证步骤。
+
+3.2 他的游戏与用法
+  游戏：《三角洲行动》。横屏，左手 WASD 摇杆、右手鼠标转视角+开火。
+  实际输入设备：一个 G502 类游戏鼠标（有侧键）+ 普通键盘。
+
+3.3 他对"风险"的真实关注点（按他自己提出的顺序）
+  1) 被检测出来（最重要）——见 docs/DETECTION_SURFACE.md
+  2) 手感/跟手/移动是否正常
+  3) 高级功能是否也需要增强隐蔽性（他自己会盯着轨迹图看）
+
+
+四、现在的状态（截至 5.4.11）
+--------------------------------------------------------------------------------
+4.1 已验证可用的链路
+    Shizuku bindUserService
+      → KeytapUserService（必须是 android.os.Binder 子类，构造器 (Context)）
+      → 写入 /data/local/tmp/keytap（shell 可执行路径）
+      → keytap serve fts_ts 119999 260799
+      → 打开 /dev/uinput，建一个**真实的内核输入设备**（同名 fts_ts）
+      → InputReader 枚举 → 事件带真实 deviceId、内核时间戳
+
+    这条链路是"无 root 能做到的上限"：deviceId、事件延迟、历史采样点三项
+    与真实手指一致。备用回退路径仍是 IInputManager.injectInputEvent
+    （deviceId 会被系统重归属为 Virtual，所以只在 uinput 不可用时用）。
+
+4.2 真机实测数据（Redmi M098FE / Android 17 / SDK 37 / 1200×2608）
+    - 真实面板 fts_ts：raw 1199×2607，ABS_MT max 119999/260799（约 1:100）
+    - 真实手指事件延迟 1–12ms，中位 6ms；直方图 0:8 1:36 2:13 3:1
+    - 真实面板**不上报** ABS_MT_PRESSURE / TOUCH_MAJOR → 系统合成
+      pressure=1.00、size=0.00、major=0.0。任何"漂移的压力值"都是假特征，
+      所以 ContactDrift 按面板能力输出常量（TouchPanelProfile.MINIMAL）。
+    - 注入后延迟 5–14ms 中位 6；历史采样点 hist 0:10 1:22 2:6 —— 已接近真实
+    - 鼠标 SYN 间隔中位 8ms，最小 5.54ms（高回报率鼠标 → 每秒 125+ 帧）
+    - /dev/uinput 对 shell 可写（SELinux u:object_r:uhid_device:s0）
+    - /dev/input/event* 对 shell **只读**（sendevent 会被拒）
+    - Shizuku 用户服务进程缺 ext_data_rw 组 → 读不了 /sdcard/Android/data/<pkg>
+      所以二进制只能走 Binder 传（约 14KB，远小于 1MB 限制）
+
+4.3 当前设备状态检查（三条命令，出问题先看这里）
+    adb -s adb-d699ac96-NhdeDW._adb-tls-connect._tcp shell dumpsys input | grep -c 'vendor=0x1234'
+        → 期望 1（虚拟触摸屏只允许存在一个；多了就是孤儿进程泄漏）
+    adb ... shell ps -A | grep keytap
+        → 期望 2 行（用户服务进程 + keytap serve 子进程）
+    adb ... shell dumpsys package com.mori.screenhelper | grep versionName
+
+
+五、今天这一串版本改了什么（5.4.6 → 5.4.11，全部已推送并打 tag）
+--------------------------------------------------------------------------------
+5.4.6  独立按键之间画出连线
+       根因：MotionEvent 的 ACTION_UP 事件里那个触点仍在触点列表中，注入层把
+       它当成"仍在按着的触点"发出去，于是永远没有释放帧。
+       修法：ShizukuSystemServerAPi.toDaemonFrame() 按 action 过滤——
+             UP/CANCEL → 空列表；POINTER_UP → 跳过 actionIndex。
+       副作用修复：同一轮把光标圆圈恢复（alpha 1.0），并加了 "frame ids=" 日志。
+
+5.4.7  轮盘轨迹是数学意义上的正圆
+       根因两条：滚轮驱动用 center + R·(cosθ,sinθ)（30° 精确、半径固定）；
+       拖拽驱动用 withinWheel() 把超出半径的位移**沿半径投影回圆周**。
+       判据：σ_r = 0、每圈闭合误差 0、角增量恒 30° —— 一个手势就能测出来。
+       修法：新增 domain/injection/WheelOrbit.kt，每次按住重新采样一条不规则闭合
+       曲线（一/二阶谐波 + 呼吸 + 圆心漂移 + 高通抖动 + 切向噪声）。角度仍由滚轮
+       格数精确决定，扇区判定不变（误差 <3.4°，半格是 15°）。
+
+5.4.8  宏/连按/双击的落点每次都精确落在同一像素（σ_x=σ_y=0）
+       修法：EventHandler.scriptedLanding()，复用落点锚点模型（锚点 + Rayleigh，
+             最大半径 6px × 强度），锚点身份键由目标像素推出。
+
+5.4.9  滚轮方向绑定的点按绕过了 humanizedMap，每格都落在按钮正中心
+       修法：改走 humanizedMap(mapping).position。
+
+5.4.10 真有 11 个残留的同名虚拟触摸屏（用户机器上实测）
+       根因：Shizuku 用户服务进程**独立于应用生命周期**，卸载重装/进程被杀后
+       变成 ppid=1 的孤儿，各自还握着 /dev/uinput fd，设备就一直留在
+       dumpsys input 里。全部是 bus=0x0006 vendor=0x1234 product=0x5678。
+       修法：KeytapUserService.startDaemon() 建新设备**之前**先 killStaleSiblings()
+             （ps 里名字是 keytap 或以 :keytap 结尾、且不是自己不自己孩子的一律
+             kill -9）；UinputDaemon.stop() 补发 MSG_STOP。
+       注意顺序：必须先清后建，否则会把自己刚起的进程杀掉。
+
+5.4.11 用户提的四件事一次做完：
+       (1) 垂直灵敏度独立：AppConfig.aimVerticalScale 默认 0.2。射击模式里
+           dx*S、dy*S*scale。设置页新增滑杆。
+       (2) WASD 每方向偏移系数：W/A/S/D/斜向 五个系数，W 默认 **45%**
+           （W 是主要移动方向，乱线幅度大就会"推着不动"）。
+       (3) 晃动不再匀速无限循环：swayEnvelope() = exp(-t/1200ms)，4200ms 归零，
+           衰减期间整条乱线按比例朝意图点收缩；换向/重新按下重置计时。
+       (4) 输入焦点交接：
+           - 暂停映射时窗口补上 FLAG_NOT_FOCUSABLE + clearFocus()
+             → 物理键盘/剪切板回到当前应用（Ctrl+C/V 终于能用）
+           - 丢焦点后 200/600/1500ms 重试 requestFocus + requestPointerCapture
+             → 修复"触摸一次屏幕后键鼠全失效"
+
+
+六、红线（改错就会立刻退化，都是踩过的坑）
+--------------------------------------------------------------------------------
+1. 拟人化的位置/轨迹层**禁止**加等待、渐进、缓冲。唯一允许的时序整形是
+   domain/injection/InjectionPacer.kt（相邻事件 ≥4ms，抬手后 18–48ms 才能再按）。
+   把 MIN_EVENT_GAP_MS 改成 0 会立刻回到"同毫秒连发"的粗糙特征。
+
+2. JoystickMotion.jitter() 只发 MOVE、绝不 reanchor；update() 才管重锚。
+   混用会复现"Shift 跑步时向后顿一下"（README §6.1，风险最高的地方）。
+
+3. COMPACT_WINDOW_IN_PLAY 必须保持 false。缩窗会把 Compose 实测的摇杆几何压坏，
+   表现为"WASD 触发状态栏/导航栏"。
+
+4. 暂停映射分支的窗口 flags **必须同时**包含 FLAG_NOT_TOUCHABLE 和
+   FLAG_NOT_FOCUSABLE。只加前者时窗口仍然吞键盘 → 剪切板永远用不了。
+
+5. KeytapUserService 必须是 android.os.Binder 子类 + (Context) 构造器。
+   继承 Service 会两个分支都失败（ClassCastException）。R8 会删掉反射用的构造器，
+   所以 app/proguard-rules.pro 里的 keep 规则不能删。
+
+6. keytap 二进制必须放 app/src/main/assets/（不能放 jniLibs）：AGP 开了
+   extractNativeLibs=false，jniLibs 里的文件不会被打包成可读文件。
+
+7. wheel 触点的绝对定位必须走 transFormGesture（updatePointer 绝对语义），
+   不能用 updatePointerPosition（那是累加偏移，会把绝对坐标当增量无限漂移）。
+
+8. 改包名会切断覆盖安装链路：升级路径是"导出映射备份 → 卸载 → 安装 → 导入"。
+   已经改过一次（com.devoid.keysync → com.mori.screenhelper），不要随手再改。
+
+
+七、还没解决的问题（下一步就干这些，按优先级）
+--------------------------------------------------------------------------------
+★ P1  虚拟设备的 bus/vendor/product 仍是 uinput 示例默认值
+      现状：bus=0x0006 vendor=0x1234 product=0x5678 version=0x0001
+      真实：bus=0x001c vendor=0x0000 product=0x0000 version=0x0000
+      位置：tools/keytap/keytap.c 第 100–109 行
+            usetup.id.bustype = BUS_VIRTUAL;  usetup.id.vendor = 0x1234; ...
+      这比任何轨迹特征都好读：InputDevice.getVendorId()/getProductId() 是公开 API。
+      做法：改常量 → 用 NDK 重编 → 覆盖 app/src/main/assets/keytap → 装真机看
+            dumpsys input 里的 Identifier 是否变成 0x001c/0x0000/0x0000。
+
+      NDK 位置：%LOCALAPPDATA%\Android\Sdk\ndk\28.0.13004108（已装）
+      **构建命令已验证可逐字节复现**（在 tools/keytap 目录下执行）：
+          $ndk = "$env:LOCALAPPDATA\Android\Sdk\ndk\28.0.13004108"
+          $bin = "$ndk\toolchains\llvm\prebuilt\windows-x86_64\bin"
+          & "$bin\aarch64-linux-android29-clang.cmd" -O2 -Wall -Wextra `
+                -o keytap_dyn keytap.c
+      用 NDK 28.0.13004108 + 上述参数产出的 keytap_dyn 与仓库里的
+      app/src/main/assets/keytap **SHA-256 完全相同**（89D41889…B30E1C5E，14064 B）。
+      换二进制后必须验证：adb logcat -s KeytapUserService 里出现
+      "keytap ready: name=fts_ts raw=1199x2607 uid=2000"，
+      并且 dumpsys input 里 'vendor=0x1234' 的条数仍为 1。
+
+★ P2  遮挡标记 FLAG_WINDOW_IS_OBSCURED 仍然为 true
+      实测规律：只要窗口可见且与触摸点重叠，obs 就是 true，与 alpha 无关；
+      alpha=0 能消掉但窗口变 NOT_VISIBLE → 失去输入派发 → ANR。
+      Android 17 已移除 TOUCH_OCCLUSION_NONE 常量与 mTouchOcclusionMode 字段
+      （反射两条路都抛 NoSuchFieldException）。
+      唯一方向：把"输入接收窗"缩成小矩形。但 5.4 试过，缩窗会把 Compose 实测的
+      摇杆几何一起压坏（WASD 跑到状态栏下面）。要做得对，必须先把"摇杆几何测量"
+      与"窗口尺寸"解耦——这是一个独立工程，别顺手改。
+
+      P3 其他：宏节奏仍由用户配置决定（不规则性有限）；虚拟设备的 Classes 与真实
+      面板不完全一致（真实是 TOUCH|TOUCH_MT，我们也是，但缺少部分按键类）；连点
+      cadence 仍是区间均匀采样，可以换成对数正态。
+
+
+八、操作手册（照抄就能跑）
+--------------------------------------------------------------------------------
+构建 + 测试：
+    cd D:\2document\00_github\key-sync-enhanced
+    .\gradlew.bat --offline -q :app:testDebugUnitTest :app:assembleRelease
+
+装机：
+    adb -s adb-d699ac96-NhdeDW._adb-tls-connect._tcp install -r ^
+        app\build\outputs\apk\release\app-release.apk
+    adb ... shell dumpsys package com.mori.screenhelper | grep versionName
+
+升版本（两行都要改）：
+    app/build.gradle.kts: versionCode = N+1 / versionName = "X.Y.Z-android16"
+
+发版（tag 触发 CI 出 APK）：
+    git tag -a vX.Y.Z-android16 -m "一句话"
+    git push origin HEAD && git push origin vX.Y.Z-android16
+    gh run list --limit 3        # 看 Android Release APK 这条
+
+看日志：
+    adb logcat -s UinputDaemon            # "frame ids=[5]" → "frame ids=[]" 即按下/释放
+    adb logcat -s KeytapUserService       # 设备建立、孤儿进程清理
+    adb logcat -s EventProbe              # 仅 debug 包；打印 eventTime 延迟/历史点/devName
+
+设备串号：adb-d699ac96-NhdeDW._adb-tls-connect._tcp（无线调试，可能变化，用 adb devices 确认）
+
+
+九、代码地图（改之前先看这里）
+--------------------------------------------------------------------------------
+注入链路
+    service/KeytapUserService.kt      用户服务：落二进制、起 keytap、写帧、清孤儿进程
+    data/external/UinputDaemon.kt     控制端：绑定服务、读数显、把像素换算成面板 raw、
+                                      按屏幕旋转做逆变换（ROT_90 的公式是实测标定的，
+                                      不要套 AOSP 推导——曾有 180° 整体偏移的 bug）
+    data/external/ShizukuSystemServerAPi.kt  回退注入路径 + toDaemonFrame()（按 action 过滤）
+    domain/EventInjectorImpl.kt       事件队列、MOVE 合并、代次过滤（防止旧 MOVE 拖尾）
+
+输入语义（最大最乱的类，2500+ 行）
+    domain/EventHandler.kt            WASD 摇杆、瞄准回中、轮盘、宏、连点、落点锚点、
+                                      晃动衰减、每方向偏移、脚本落点
+    domain/JoystickMotion.kt          摇杆触点状态机（update 与 jitter 必须分离）
+    domain/WasdScribblePath.kt        Catmull-Rom 乱线路径生成
+    domain/MovementGeometry.kt        疾跑落点、轮盘半径裁剪辅助
+
+拟人化（"像不像真人"的数学都在这）
+    domain/injection/TouchRealism.kt  TouchClock（时间戳）、ContactDrift（压力/尺寸）、
+                                      LandingAnchor（落点锚点）、IntervalSampler（间隔分布）
+    domain/injection/WheelOrbit.kt    轮盘几何拟真（5.4.7 新增）
+    domain/injection/InjectionPacer.kt 最小事件间隔、抬手后重按间隔
+    domain/injection/TouchPanelProfile.kt 面板能力：报不报压力/尺寸
+
+界面与状态
+    service/FloatingBubbleService.kt  悬浮窗、焦点/指针捕获、暂停语义（很关键）
+    service/FloatingWindowStateManager.kt  全局状态中心（3300+ 行）：配置、键位、鼠标事件、
+                                      宏、轮盘、连点、DataStore 读写都在这里
+    ui/SettingsScreen.kt              设置页所有滑杆
+    MainActivity / MainActivityViewModel  设置页与状态中心的桥
+
+文档
+    AI交接文档.txt                    本文件（给下一个 AI 的总入口）
+    tools/keytap/README.md            二进制怎么编、协议、部署、验证、遗留问题
+    tools/keytap/keytap.c             随包二进制的源码（assets/keytap 的来源）
+    docs/DETECTION_SURFACE.md         检测面清单（改隐蔽性前必读，§2.1 讲几何理想性）
+    docs/CHANGELOG_ENHANCED.md        版本变更（5.2–5.4.6 只写在提交信息里，5.4.7 起恢复）
+    docs/ISSUES.md                    实测确认但当前架构解决不了的问题
+    README.MD                         §5 硬性约束 / §6 回归风险清单 / §8 检测风险
+
+
+十、如果你（下一个 AI）要继续做，建议顺序
+--------------------------------------------------------------------------------
+1. 先确认 5.4.11 的手感：问用户垂直灵敏度 20%、W 45%、晃动 3 秒收敛这三项
+   是否需要微调。这三个都是单一常数，一句话就能改。
+2. 做 P1（重编 keytap 改设备标识）。这是当前性价比最高的隐蔽性改动，
+   而且不需要动 Kotlin 代码。
+3. 让用户用轨迹检测软件复查：轮盘轨迹是否已经不是正圆、宏落点是否有散布、
+   独立按键之间是否还有连线（5.4.6 修过）。
+4. 再做 P2 之前，先把"摇杆几何 = 由 Compose 实测"这件事解耦，否则缩窗必然
+   复现 5.4 的问题。
+
+记住这个项目的判断标准：**不只是"能不能用"，而是"读起来像不像人手"**。
+每加一个连续重复的行为，先问它会不会形成一条 σ=0 的判据。
+
+================================================================================

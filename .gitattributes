@@ -1,0 +1,8 @@
+# 行尾策略（只针对新增路径，避免触发全仓库重新归一化）
+#
+# uinput 辅助程序的 C 源码保持原样字节：行尾转换会改变编译产物的哈希，
+# tools/keytap/README.md 里记录了「可逐字节复现」的验证结果。
+tools/keytap/keytap.c -text
+tools/keytap/legacy/uinput_ts.c -text
+# 交接文档保持 LF，跨平台可读。
+AI交接文档.txt text eol=lf
