@@ -152,15 +152,20 @@ class UinputDaemon(private val context: Context) {
 
     fun sendFrame(points: List<TouchPoint>) {
         val m = messenger ?: return
-        if (!ready || pixelsWide <= 0 || pixelsHigh <= 0) return
-
+        if (!ready) return
         val spanX = rawMaxX.coerceAtLeast(1)
         val spanY = rawMaxY.coerceAtLeast(1)
+
+        // 每帧取当前方向的逻辑尺寸：旋转后宽高会互换，用绑定时缓存的值会算错。
+        val metrics = context.resources.displayMetrics
+        val logicalW = metrics.widthPixels.coerceAtLeast(1)
+        val logicalH = metrics.heightPixels.coerceAtLeast(1)
+        val rotation = currentRotation()
+
         val sb = StringBuilder("f ").append(points.size)
         for (p in points) {
-            val rawX = (p.x / pixelsWide * spanX).toInt().coerceIn(0, spanX)
-            val rawY = (p.y / pixelsHigh * spanY).toInt().coerceIn(0, spanY)
-            sb.append(' ').append(p.id).append(':').append(rawX).append(':').append(rawY)
+            val (nx, ny) = toPanelSpace(p.x, p.y, logicalW, logicalH, spanX, spanY, rotation)
+            sb.append(' ').append(p.id).append(':').append(nx).append(':').append(ny)
         }
         sb.append('\n')
 
@@ -170,6 +175,59 @@ class UinputDaemon(private val context: Context) {
             Log.w(TAG, "send frame failed", it)
             ready = false
         }
+    }
+
+    /**
+     * 把屏幕像素坐标换算成触摸面板的原始坐标，并按屏幕旋转做**反向旋转**。
+     *
+     * 虚拟设备沿用真实面板的坐标空间（竖屏 1199×2607）。系统在横屏下会对原始坐标
+     * 应用 90° 旋转再交给应用，因此注入侧必须先反着转回去，否则方向会整体偏 90°
+     * ——实测表现是「鼠标往左、准心往上」。
+     *
+     * ROT_90 的系统变换是 `xl = Hr - yr, yl = xr`，其逆为 `xr = yl, yr = Hr - xl`；
+     * 其余角度同理。
+     */
+    private fun toPanelSpace(
+        x: Float,
+        y: Float,
+        logicalW: Int,
+        logicalH: Int,
+        spanX: Int,
+        spanY: Int,
+        rotation: Int,
+    ): Pair<Int, Int> {
+        val u = (x / logicalW).coerceIn(0f, 1f)
+        val v = (y / logicalH).coerceIn(0f, 1f)
+        return when (rotation) {
+            1 -> { // ROTATION_90：横屏
+                // 本机型实测的系统变换是 xl = yr, yl = Wr - xr，因此逆变换是
+                // xr = Wr - yl, yr = xl。注意与 ROTATION_270 的公式互为对调：
+                // 之前按 AOSP 的另一套旋转方向推导，结果整体翻了 180°
+                // （左下角的摇杆跑到右上角）。
+                (((1f - v) * spanX).toInt().coerceIn(0, spanX)) to
+                    ((u * spanY).toInt().coerceIn(0, spanY))
+            }
+            2 -> { // ROTATION_180
+                (((1f - u) * spanX).toInt().coerceIn(0, spanX)) to
+                    (((1f - v) * spanY).toInt().coerceIn(0, spanY))
+            }
+            3 -> { // ROTATION_270
+                ((v * spanX).toInt().coerceIn(0, spanX)) to
+                    (((1f - u) * spanY).toInt().coerceIn(0, spanY))
+            }
+            else -> { // ROTATION_0：竖屏
+                ((u * spanX).toInt().coerceIn(0, spanX)) to
+                    ((v * spanY).toInt().coerceIn(0, spanY))
+            }
+        }
+    }
+
+    /** 当前显示旋转（Surface.ROTATION_0/90/180/270）。 */
+    private fun currentRotation(): Int {
+        return runCatching {
+            val dm = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+            dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation ?: 0
+        }.getOrDefault(0)
     }
 
     data class TouchPoint(val id: Int, val x: Float, val y: Float)

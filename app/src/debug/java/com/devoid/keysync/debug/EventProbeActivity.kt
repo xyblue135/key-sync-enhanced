@@ -166,7 +166,7 @@ class EventProbeActivity : Activity() {
             val line = String.format(
                 Locale.US,
                 "%s src=0x%x dev=%d devName=%s tool=%d n=%d hist=%d latency=%d ms " +
-                    "down=%d dDown=%d p=%.2f size=%.2f major=%.1f obs=%s part=%s",
+                    "x=%.0f y=%.0f down=%d dDown=%d p=%.2f size=%.2f major=%.1f obs=%s part=%s",
                 actionName(event.actionMasked),
                 event.source,
                 event.deviceId,
@@ -175,6 +175,8 @@ class EventProbeActivity : Activity() {
                 pointerCount,
                 historical,
                 latency,
+                event.getX(0),
+                event.getY(0),
                 event.downTime,
                 event.downTime - gestureDownTime,
                 event.getPressure(0),
