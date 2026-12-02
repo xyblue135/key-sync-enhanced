@@ -707,17 +707,13 @@ class FloatingBubbleService : Service() {
                 .collect { (expanded, paused, hide) ->
                 itemsContainerLP.apply {
                     applyWindowRect(this, targetWindowRect())
-                    // 播放态把窗口压到极低不透明度（不是 0）。
+                    // 窗口 alpha 固定 1.0。
                     //
-                    // 实测依据：全屏悬浮窗存在时，下层窗口的每个触摸事件都带
-                    // FLAG_WINDOW_IS_OBSCURED；而 alpha 归零虽然能消掉该标记，却会让
-                    // WindowManager 把窗口标成 NOT_VISIBLE，不可见窗口不参与输入派发，
-                    // 系统派键盘事件时直接 ANR（4.6 实测）。Android 17 又移除了
-                    // TOUCH_OCCLUSION_NONE 与 mTouchOcclusionMode，无法显式声明不遮挡。
-                    //
-                    // 因此取 0.01：窗口仍是 VISIBLE、仍能收键鼠，但按 USE_OPACITY
-                    // 计算的遮挡接近于无。
-                    alpha = if (hide && !expanded) HIDDEN_ALPHA else 1f
+                    // 之前尝试用它压到 0.01 来降低遮挡，但实测 alpha 对
+                    // FLAG_WINDOW_IS_OBSCURED 没有任何影响（0.8 / 0.01 都是 true，
+                    // 只有压到 0 变 NOT_VISIBLE 才消掉，代价是失去输入派发并 ANR），
+                    // 反而把光标圆圈和按键一起变得看不见。
+                    alpha = 1f
                 }
                 when {
                     // 暂停映射：窗口完全不可触摸，触控与键盘穿透到当前应用，
@@ -789,13 +785,10 @@ class FloatingBubbleService : Service() {
                 }
             }
         }
-        // 首次 addView 就按播放态设好不透明度，避免闪出可见的一帧。
-        if (stateManager.get().hideOverlayInPlay.value && !stateManager.get().isEditMode.value) {
-            itemsContainerLP.alpha = HIDDEN_ALPHA
-            runCatching {
-                stateManager.get().windowManager.updateViewLayout(containerView, itemsContainerLP)
-            }
-        }
+        // 窗口 alpha 固定 1.0：实测 alpha 对 FLAG_WINDOW_IS_OBSCURED 无影响
+        // （0.8 与 0.01 都是 true，只有 0 会消掉但窗口变 NOT_VISIBLE 并失去输入派发），
+        // 压低 alpha 只是让光标圆圈和按键一起看不见。
+        itemsContainerLP.alpha = 1f
         containerView?.postDelayed({
             containerView?.requestFocus()
             if (!stateManager.get().isEditMode.value) {

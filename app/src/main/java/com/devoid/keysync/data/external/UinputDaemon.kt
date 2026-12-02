@@ -44,6 +44,9 @@ class UinputDaemon(private val context: Context) {
     @Volatile
     private var ready = false
 
+    /** 上一次发送的触点 id 集合，仅用于变化时打日志。 */
+    private var lastPointerIds: String = ""
+
     @Volatile
     private var pendingParams: Params? = null
 
@@ -168,6 +171,14 @@ class UinputDaemon(private val context: Context) {
             sb.append(' ').append(p.id).append(':').append(nx).append(':').append(ny)
         }
         sb.append('\n')
+
+        // 触点数变化时打一条日志，便于排查"按下 C 却从 WASD 拖过去"这类问题：
+        // 正常情况下新按键应当以**新增触点**出现，而不是把已有触点的坐标改掉。
+        val ids = points.joinToString(",") { it.id.toString() }
+        if (ids != lastPointerIds) {
+            lastPointerIds = ids
+            Log.i(TAG, "frame ids=[$ids] $sb".trim())
+        }
 
         val data = Bundle().apply { putString(KEY_FRAME, sb.toString()) }
         val msg = Message.obtain(null, MSG_FRAME).apply { this.data = data }

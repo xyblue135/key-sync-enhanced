@@ -97,12 +97,33 @@ class ShizukuSystemServerAPi(private val context: Context) {
        })
     }
 
-    /** 把一条 MotionEvent 的当前触点集合翻译成守护进程的一帧。 */
+    /**
+     * 把一条 MotionEvent 的**当前触点集合**翻译成守护进程的一帧。
+     *
+     * 关键：必须按 action 过滤。MotionEvent 的 ACTION_UP / ACTION_POINTER_UP 事件里
+     * **仍然包含正在抬起的那个触点**，如果照抄 `pointerCount` 个触点发出去，
+     * 守护进程会认为这个触点还在按着，于是下一次在别处按下就变成"同一个触点移动过去"，
+     * 轨迹上表现为两个独立按钮之间连了一条线。
+     *
+     * 正确语义：
+     * - `ACTION_UP` / `ACTION_CANCEL` → 空帧（全部抬起）
+     * - `ACTION_POINTER_UP` → 去掉 `actionIndex` 对应的那个触点
+     * - 其余（DOWN / POINTER_DOWN / MOVE） → 全部触点
+     */
     private fun toDaemonFrame(event: MotionEvent): List<UinputDaemon.TouchPoint>? {
         val count = event.pointerCount
         if (count <= 0) return emptyList()
+
+        val liftIndex = when (event.actionMasked) {
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> -1
+            MotionEvent.ACTION_POINTER_UP -> event.actionIndex
+            else -> Int.MIN_VALUE
+        }
+        if (liftIndex == -1) return emptyList()
+
         val points = ArrayList<UinputDaemon.TouchPoint>(count)
         for (i in 0 until count) {
+            if (i == liftIndex) continue
             points.add(
                 UinputDaemon.TouchPoint(
                     id = event.getPointerId(i),
