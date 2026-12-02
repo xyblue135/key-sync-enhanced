@@ -808,6 +808,10 @@ class EventHandler(
         val normal = Offset(-chord.y / chordLength, chord.x / chordLength) *
             (chordLength * bowRatio * bowSign)
         val control = (start + end) / 2f + normal
+        // 近直线（bowRatio ≤ 9%）走「端点圆化」路径，见 lineRoundedPoint。
+        val nearLine = !useArc && bowRatio <= NEAR_LINE_BOW_LIMIT
+        // 端点横向偏移 2–5px：对 200px 的弦约等于端口处 10° 的切向偏转。
+        val lineBow = if (nearLine) 2f + Random.nextFloat() * 3f else 0f
         // 大角度换向的弧长更长，需要更多中间点，否则回放里会被拉成折线。
         val pathLength = if (useArc) {
             abs(turn) * maxOf(startRadius, endRadius)
@@ -843,10 +847,10 @@ class EventHandler(
                     val raw = i.toFloat() / steps
                     // smoothstep：两端慢、中段快，接近人手推杆的加减速。
                     val t = raw * raw * (3f - 2f * raw)
-                    val point = if (useArc) {
-                        arcPoint(center, start, end, t, arcScale, bowSign)
-                    } else {
-                        bezierPoint(start, control, end, t)
+                    val point = when {
+                        useArc -> arcPoint(center, start, end, t, arcScale, bowSign)
+                        nearLine -> lineRoundedPoint(start, end, lineBow, bowSign, t)
+                        else -> bezierPoint(start, control, end, t)
                     }
                     // 过渡段只叠极小毛刺（默认 0.4px）：外观不再是完美曲线，
                     // 但不参与时长和落点计算。明显的抖动留到到位驻留阶段。
@@ -864,6 +868,35 @@ class EventHandler(
     private fun bezierPoint(start: Offset, control: Offset, end: Offset, t: Float): Offset {
         val u = 1f - t
         return start * (u * u) + control * (2f * u * t) + end * (t * t)
+    }
+
+    /**
+     * A3：近直线路径的「端点圆化」。
+     *
+     * 直线本身是对的（真人短距离换向就是直线），问题出在**折角**：二次贝塞尔在
+     * 两端切线方向与弦重合，和下一条路径接起来就是一个尖点，叠加图上非常扎眼。
+     *
+     * 这里用三次贝塞尔，控制点沿弦方向放在 15% 处、再朝两侧各偏 [bow] 像素，
+     * 形成一个极浅的 S 形：路径主体仍是直线，但两端各有 ≈10° 的切向偏转，
+     * 转弯因此是圆的而不是折的。端点仍然精确落在 start / end。
+     */
+    private fun lineRoundedPoint(
+        start: Offset,
+        end: Offset,
+        bow: Float,
+        sign: Float,
+        t: Float,
+    ): Offset {
+        val chord = end - start
+        val length = chord.getDistance()
+        if (length < 1f) return start
+        val dir = chord / length
+        val perp = Offset(-dir.y, dir.x) * sign
+        val p1 = start + dir * (length * 0.15f) + perp * bow
+        val p2 = end - dir * (length * 0.15f) - perp * bow
+        val u = 1f - t
+        return start * (u * u * u) + p1 * (3f * u * u * t) + p2 * (3f * u * t * t) +
+            end * (t * t * t)
     }
 
     /** 反向切换（A↔D / W↔S）的三种走法。 */
@@ -958,6 +991,16 @@ class EventHandler(
         // 这样起点→落点的线段一定穿过摇杆中心附近，堆量后中间不会空出一圈；
         // 而且反向切换时起点天然落在「即将离开的一侧」，位移方向始终朝目标。
         var offset = -unit * wasdStartBiasPx
+        // A2：偏置方向不能精确沿轴。按 A/D 时若起点都落在同一条水平线上，中心区域
+        // 会压出一条横向亮带（检测器读作「运动范围集中」）。这里把偏置方向在 ±25° 内
+        // 随机转一下，中心交点就从"十字"散成一个小圆盘。
+        if (wasdStartBiasPx > 0.5f) {
+            val pert = (Random.nextFloat() * 2f - 1f) * START_BIAS_ANGLE_DEG *
+                (Math.PI.toFloat() / 180f)
+            val cosP = cos(pert)
+            val sinP = sin(pert)
+            offset = Offset(offset.x * cosP - offset.y * sinP, offset.x * sinP + offset.y * cosP)
+        }
         // 再叠圆内抖动（回中/出发圆），避免每次都精确落在反方向的同一条轴上。
         val jitter = wasdCenterJitterPx
         if (jitter > 0.5f) {
@@ -1147,13 +1190,34 @@ class EventHandler(
                         delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
                         continue
                     }
-                    // 调整一次推力：方向不变，半径在 0.95–1.05 之间重新取一个值。
-                    // 真人推住摇杆时力度本来就在这个量级上变，而且不会每次移动都重来。
-                    val scale = THRUST_MIN_SCALE +
-                        Random.nextFloat() * (THRUST_MAX_SCALE - THRUST_MIN_SCALE)
+                    // A1：一次「微调动作」= 3–8 帧连续小摆动，而不是一帧跳变。
+                    // 单帧跳变在轨迹上是一个孤立的点，读起来不像人在动；连续 3–8 帧
+                    // 沿法线做一个 sin 包络的小摆动（1–3.5px），两端回到原位。
+                    val frames = FINE_TUNE_MIN_FRAMES + Random.nextInt(FINE_TUNE_FRAME_RANGE)
                     val base = baseTarget - center
-                    joystickMotion.jitter(pointerId, mask, center + base * scale)
-                    thrustNextAt = now + Random.nextLong(THRUST_IDLE_MIN_MS, THRUST_IDLE_MAX_MS + 1)
+                    val baseLength = base.getDistance()
+                    if (baseLength > 2f) {
+                        val unit = base / baseLength
+                        val perp = Offset(-unit.y, unit.x)
+                        val amplitude = 1f + Random.nextFloat() * 2.5f
+                        val side = if (Random.nextBoolean()) 1f else -1f
+                        val thrustScale = THRUST_MIN_SCALE +
+                            Random.nextFloat() * (THRUST_MAX_SCALE - THRUST_MIN_SCALE)
+                        for (f in 1..frames) {
+                            if (!isActive || !wasdHumanization) break
+                            if (wasdTransitionJob?.isActive == true) break
+                            val k = f.toFloat() / frames
+                            // sin 包络：第一帧接近原位，中间最大，最后一帧回到原位。
+                            val envelope = sin((PI * k).toFloat())
+                            val point = center + base * (1f + (thrustScale - 1f) * envelope) +
+                                perp * (amplitude * envelope * side)
+                            joystickMotion.jitter(pointerId, mask, point)
+                            delay(FINE_TUNE_MIN_GAP_MS +
+                                Random.nextLong(0L, FINE_TUNE_GAP_RANGE_MS + 1))
+                        }
+                    }
+                    thrustNextAt = SystemClock.uptimeMillis() +
+                        Random.nextLong(THRUST_IDLE_MIN_MS, THRUST_IDLE_MAX_MS + 1)
                     delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
                     continue
                 }
@@ -2842,5 +2906,17 @@ class EventHandler(
         /** 静止段之后单次推力调整的倍率范围（相对意图半径）。 */
         const val THRUST_MIN_SCALE = 0.95f
         const val THRUST_MAX_SCALE = 1.05f
+
+        /** 一次微调动作：3–8 帧，每帧间隔 20–40ms。 */
+        const val FINE_TUNE_MIN_FRAMES = 3
+        const val FINE_TUNE_FRAME_RANGE = 5
+        const val FINE_TUNE_MIN_GAP_MS = 20L
+        const val FINE_TUNE_GAP_RANGE_MS = 20L
+
+        /** 起按点反向偏置的方向扰动（±度）。 */
+        const val START_BIAS_ANGLE_DEG = 25f
+
+        /** bowRatio 低于它就算「近直线」，用端点圆化路径。 */
+        const val NEAR_LINE_BOW_LIMIT = 0.09f
     }
 }
