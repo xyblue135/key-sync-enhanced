@@ -213,6 +213,15 @@ minSdk 29，targetSdk 36
     cd D:\2document\00_github\key-sync-enhanced
     .\gradlew.bat --offline -q :app:testDebugUnitTest :app:assembleRelease
 
+构建卡住 / 增量编译抽风时（用户自己的排障笔记在根目录 运行命令.txt，照抄）：
+    .\gradlew.bat --stop
+    # 关掉 Android Studio，再删生成目录
+    Remove-Item -Recurse -Force .\app\build
+    .\gradlew.bat clean build -x test
+
+    SDK 路径写在 local.properties：sdk.dir=C:\Users\xyblu\AppData\Local\Android\Sdk
+    （也就是 %LOCALAPPDATA%\Android\Sdk，NDK 28.0.13004108 在同一个目录下）
+
 装机：
     adb -s adb-d699ac96-NhdeDW._adb-tls-connect._tcp install -r ^
         app\build\outputs\apk\release\app-release.apk
