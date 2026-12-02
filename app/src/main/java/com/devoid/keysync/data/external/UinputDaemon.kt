@@ -66,6 +66,7 @@ class UinputDaemon(private val context: Context) {
         val maxY: Int,
         val width: Int,
         val height: Int,
+        val binary: ByteArray,
     )
 
     private val replyHandler = object : Handler(Looper.getMainLooper()) {
@@ -124,13 +125,20 @@ class UinputDaemon(private val context: Context) {
     fun start(name: String, panelMaxX: Int, panelMaxY: Int, screenW: Int, screenH: Int): Boolean {
         if (isReady) return true
         if (binding) return false
-        deployBinary()
 
         rawMaxX = if (panelMaxX > 0) panelMaxX else DEFAULT_MAX_X
         rawMaxY = if (panelMaxY > 0) panelMaxY else DEFAULT_MAX_Y
         pixelsWide = screenW
         pixelsHigh = screenH
-        pendingParams = Params(name, rawMaxX, rawMaxY, screenW, screenH)
+
+        // 二进制随 INIT 消息直接走 Binder 传过去（约 14KB，远小于 1MB 事务上限）。
+        // 不走外部存储：Shizuku 的服务进程是 uid 2000 但缺少 ext_data_rw 组，
+        // 读不了 /sdcard/Android/data/<pkg>/files（实测 cp 失败）。
+        val binary = readPackagedBinary() ?: run {
+            Log.w(TAG, "packaged binary missing from assets")
+            return false
+        }
+        pendingParams = Params(name, rawMaxX, rawMaxY, screenW, screenH, binary)
 
         val ok = runCatching {
             Shizuku.bindUserService(args, connection)
@@ -181,6 +189,7 @@ class UinputDaemon(private val context: Context) {
             putString(KEY_NAME, params.name)
             putInt(KEY_MAX_X, params.maxX)
             putInt(KEY_MAX_Y, params.maxY)
+            putByteArray(KEY_BINARY, params.binary)
         }
         val msg = Message.obtain(null, MSG_INIT).apply {
             this.data = data
@@ -191,28 +200,12 @@ class UinputDaemon(private val context: Context) {
         }
     }
 
-    /**
-     * 把随包的二进制写到应用外部目录。
-     *
-     * 用户服务跑在 shell 进程里，读不到应用私有目录；而 `/data/local/tmp`
-     * 应用又写不进去。外部目录是两个身份都能访问的中间点。
-     *
-     * 二进制放在 assets 而不是 jniLibs：现代 AGP 默认 `extractNativeLibs=false`，
-     * 原生库不会解压到 `nativeLibraryDir`，从那里读必然拿不到文件。
-     */
-    private fun deployBinary() {
-        val dir = context.getExternalFilesDir(null) ?: context.filesDir
-        val target = File(dir, BINARY_NAME)
-        runCatching {
-            context.assets.open(BINARY_NAME).use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
-            }
-            target.setReadable(true, false)
-            Log.i(TAG, "deployed binary to ${target.absolutePath} (${target.length()} bytes)")
-        }.onFailure {
-            Log.w(TAG, "deploy binary failed", it)
-        }
-    }
+    /** 读取随包二进制（assets，约 14KB 的动态链接版本）。 */
+    private fun readPackagedBinary(): ByteArray? = runCatching {
+        context.assets.open(BINARY_NAME).use { it.readBytes() }
+    }.onFailure {
+        Log.w(TAG, "read packaged binary failed", it)
+    }.getOrNull()
 
     internal companion object {
         const val TAG = "UinputDaemon"
@@ -230,6 +223,7 @@ class UinputDaemon(private val context: Context) {
         const val KEY_FRAME = "frame"
         const val KEY_OK = "ok"
         const val KEY_ERROR = "error"
+        const val KEY_BINARY = "binary"
 
         const val DEFAULT_MAX_X = 119999
         const val DEFAULT_MAX_Y = 260799

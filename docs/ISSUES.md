@@ -53,68 +53,68 @@
 
 ## ISSUE-002 注入事件 `deviceId` 恒为 `Virtual`，无法伪装来源
 
-**状态**：open（P0）——**uinput 路径已实测可行，待集成**
+**状态**：✅ **已解决**（5.4.2 起，uinput 全链路接通）
 
-### 现象
+### 解法
 
-| | `deviceId` | `devName` |
-| --- | --- | --- |
-| 真实手指 | `8` | `fts_ts` |
-| 注入事件 | **`-1`** | **`Virtual`** |
+通过 Shizuku 的用户服务在 **shell 进程（uid 2000）** 里执行一个原生守护进程，
+由它打开 `/dev/uinput` 创建一个**真实的内核输入设备**，事件从内核 `InputReader`
+进入系统——不再经过 `IInputManager.injectInputEvent`。
 
-`MotionEvent.obtain()` 的 deviceId 槽位在经 Shizuku → `injectInputEvent` 进入系统后，会被 InputDispatcher 按注入来源重新归属到 `Virtual` 设备。**应用层无法伪造事件归属设备。**
-
-`TouchDeviceResolver` 只能用于判断"真实触摸屏是谁"，不能改变注入事件的 deviceId。
-
-### ✅ 已验证的解法：`/dev/uinput`（不需要 root）
-
-用 adb shell（uid 2000，属组含 `3011(uhid)`）实测通过：
-
-1. `open("/dev/uinput", O_WRONLY)` 成功（标签 `u:object_r:uhid_device:s0`）
-2. `UI_SET_EVBIT` (EV_KEY/EV_ABS/EV_SYN) + `UI_SET_KEYBIT(BTN_TOUCH)` 成功
-3. `UI_SET_PROPBIT(INPUT_PROP_DIRECT)` 成功 —— 不设会被当成鼠标/触摸板
-4. `UI_ABS_SETUP` 设置 `ABS_MT_SLOT / TRACKING_ID / POSITION_X / POSITION_Y` 的范围 ——
-   **只调 `UI_SET_ABSBIT` 不够**，范围会是 0，坐标无法表达
-5. `UI_DEV_SETUP` + `UI_DEV_CREATE` 成功
-
-系统中表现为真实设备：
+链路：
 
 ```
-Device 20: screenhelper-ts
-  Classes: TOUCH | TOUCH_MT
-  Sources: TOUCHSCREEN
-  IsVirtualDevice: false
-  Motion Ranges: X 0..1199.990, Y 0..2607.990, PRESSURE 0..1
-  Touch Input Mapper (mode - DIRECT)  DeviceType: TOUCH_SCREEN
+应用进程 (uid 10xxx)
+   │ bindUserService + Messenger
+   ▼
+Shizuku shell 进程 (uid 2000)
+   │ 二进制经 Binder 传入（14KB）→ 写入 /data/local/tmp/keytap
+   │ 启动 keytap serve
+   ▼
+/dev/uinput → /dev/input/event13（name=fts_ts）
+   ▲
+   │ 每帧完整触点状态
 ```
 
-应用侧收到的 MotionEvent（实测）：
+### 实测对比（Redmi M098FE / Android 17）
 
-| 字段 | 注入路径 | uinput 路径 | 真实手指 |
+| 字段 | 旧注入路径 | **uinput 路径** | 真实手指 |
 | --- | --- | --- | --- |
-| `deviceId` | -1 | **29（真实分配）** | 8 |
-| `devName` | Virtual | **screenhelper-ts** | fts_ts |
-| `latency` | 10–30ms | **1–3ms** | 1–12ms |
-| `pressure/size/major` | 1.00 / 1.00 / 0.0 | **1.00 / 0.00 / 0.0** | 1.00 / 0.00 / 0.0 |
+| `deviceId` | `-1` | **`44`（系统真实分配）** | `8` |
+| `devName` | `Virtual` | **`fts_ts`（与真实面板同名）** | `fts_ts` |
 | `isVirtualDevice` | true | **false** | false |
+| `latency` | 10–30ms（中位 11） | **5–14ms（中位 6）** | 2–12ms（中位 6） |
+| `hist` | 3–4 偏多 | **0:10 1:22 2:6** | 0:8 1:36 2:13 3:1 |
+| `pressure/size/major` | 1.00 / 0.00 / 0.0 | 1.00 / 0.00 / 0.0 | 1.00 / 0.00 / 0.0 |
 
-### 踩过的坑（复现时会再遇到）
+### 实现过程中踩到的五个坑
 
-- **坐标空间**：面板 raw 空间是像素的 100 倍（1200×2608 → 119999×260799）。传像素值必须 ×100，
-  否则触摸落在屏幕左上角约 (12,19) 处，会被状态栏吃掉。
-- **内核会去重**：`ABS_MT_POSITION_X/Y` 与 `ABS_MT_SLOT` 在值未变化时被内核丢弃。调试时看到
-  "只有 TRACKING_ID 和 BTN_TOUCH" 就是在固定坐标连点造成的假象。
-- **枚举时机**：`UI_DEV_CREATE` 后需等约 1s 让 InputReader 完成枚举，过早写入会丢事件。
+1. **`UI_SET_ABSBIT` 不够**：只声明轴存在，范围仍是 0，坐标无法表达。必须用
+   `UI_ABS_SETUP` 写 absinfo。
+2. **缺 `INPUT_PROP_DIRECT`**：不设会被当成鼠标/触摸板，`mode - POINTER` 而非 `DIRECT`。
+3. **坐标空间是 1:100**：面板 raw 空间是像素的 100 倍，传像素值会让触摸落在左上角。
+4. **内核会去重**：未变化的 `ABS_MT_POSITION` 与 `ABS_MT_SLOT` 被丢弃，调试时容易误判为写入失败。
+5. **Shizuku 13 的类契约**：反编译 `ShizukuServiceStarter` 确认是
+   `loadClass → getConstructor(Context) → newInstance → cast IBinder`，
+   所以用户服务类必须**继承 `Binder` 并带 `(Context)` 构造器**，继承 `Service` 必然
+   `ClassCastException`。
 
-### 集成待办
+另外两处与该问题无关但同样致命的坑：
 
-- 设备命名：当前 `screenhelper-ts`，可改为与真实面板一致（如 `fts_ts`）进一步混同
-- 二进制分发：随包放入 native libs / assets，由 Shizuku 起 shell 进程复制到
-  `/data/local/tmp`（shell 可写且允许执行），再从那里启动
-- 进程间协议：stdin 写命令 / stdout 回执，或改用本地 socket
-- 失败回退：uinput 不可用时退回 `injectInputEvent`
+- **R8 会裁掉反射才用的构造器**：必须加 keep 规则，否则 release 包抛
+  `InstantiationException: java.lang.Class<f2.h1> cannot be instantiated`。
+- **Shizuku 服务进程缺少 `ext_data_rw` 组**：读不了 `/sdcard/Android/data/<pkg>/files`，
+  因此二进制改走 Binder 传输（静态链接 2.1MB 降到动态链接 14KB 后才可行）。
 
-**这不属于 root 路线**：不需要 Magisk、不解锁 BL，只用到用户已经授予的 Shizuku shell 身份。
+### 仍未对齐的细节
+
+| 项 | 真实面板 | 虚拟设备 |
+| --- | --- | --- |
+| `Classes` | `KEYBOARD \| TOUCH \| TOUCH_MT` | `TOUCH \| TOUCH_MT` |
+| `Identifier` | `bus=0x001c, vendor=0x0000, product=0x0000` | `bus=0x0006, vendor=0x1234, product=0x5678` |
+| KeyLayoutFile | `/system/usr/keylayout/Generic.kl` | 无 |
+
+这三项可通过给虚拟设备补 `KEY_*` 码与对齐 `bus/vendor/product` 消除，属于收尾打磨。
 
 ---
 

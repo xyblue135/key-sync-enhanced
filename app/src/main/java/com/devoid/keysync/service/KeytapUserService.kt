@@ -62,7 +62,7 @@ class KeytapUserService(private val context: Context) : Binder() {
                     msg.data.getString(KEY_NAME)?.let { deviceName = it.ifBlank { DEFAULT_NAME } }
                     if (msg.data.containsKey(KEY_MAX_X)) maxX = msg.data.getInt(KEY_MAX_X)
                     if (msg.data.containsKey(KEY_MAX_Y)) maxY = msg.data.getInt(KEY_MAX_Y)
-                    val ok = startDaemon()
+                    val ok = startDaemon(msg.data.getByteArray(KEY_BINARY))
                     reply(msg, ok, error)
                 }
                 MSG_FRAME -> writeFrame(msg.data.getString(KEY_FRAME))
@@ -84,32 +84,38 @@ class KeytapUserService(private val context: Context) : Binder() {
     /**
      * 部署并启动守护进程。
      *
-     * 源文件由应用写到自己的外部目录（shell 可读），这里复制到 `/data/local/tmp`
-     * 再执行——应用数据目录下的文件 shell 无权执行。
+     * 二进制由应用通过 INIT 消息直接传进来（约 14KB，远小于 Binder 1MB 上限），
+     * 这里写到 `/data/local/tmp` 再执行——应用数据目录下的文件 shell 无权执行。
+     *
+     * 不走外部存储中转：本服务虽然也是 uid 2000，但缺少 `ext_data_rw` 组，
+     * 读不了 `/sdcard/Android/data/<pkg>/files`（实测 cp 失败）。
      */
-    private fun startDaemon(): Boolean {
+    private fun startDaemon(binary: ByteArray?): Boolean {
         if (ready && daemon?.isAlive == true) return true
         stopDaemon()
 
-        val source = File(SOURCE_PATH)
-        if (!source.exists()) {
-            error = "找不到 $SOURCE_PATH（应用未部署二进制）"
+        if (binary == null || binary.isEmpty()) {
+            error = "应用没有传来二进制内容"
             Log.w(TAG, error!!)
             return false
         }
 
         val staged = File(STAGED_PATH)
-        val copied = runCatching {
-            source.inputStream().use { input ->
-                staged.outputStream().use { output -> input.copyTo(output) }
-            }
+        if (staged.exists()) {
+            // 旧文件可能由别的身份创建，先删再写；删不掉也要把原因记下来。
+            val deleted = staged.delete()
+            Log.i(TAG, "existing $STAGED_PATH deleted=$deleted")
+        }
+        val writeError = runCatching {
+            staged.outputStream().use { it.write(binary) }
             staged.setExecutable(true)
-        }.isSuccess
-        if (!copied) {
-            error = "复制二进制到 $STAGED_PATH 失败"
-            Log.w(TAG, error!!)
+        }.exceptionOrNull()
+        if (writeError != null) {
+            error = "写入 $STAGED_PATH 失败：${writeError.javaClass.simpleName}: ${writeError.message}"
+            Log.w(TAG, error!!, writeError)
             return false
         }
+        Log.i(TAG, "staged binary ${binary.size} bytes -> $STAGED_PATH")
 
         val proc = runCatching {
             ProcessBuilder(STAGED_PATH, "serve", deviceName, maxX.toString(), maxY.toString())
@@ -190,10 +196,7 @@ class KeytapUserService(private val context: Context) : Binder() {
         const val KEY_FRAME = "frame"
         const val KEY_OK = "ok"
         const val KEY_ERROR = "error"
-
-        /** 应用写出的二进制位置；shell 身份可读。 */
-        const val SOURCE_PATH = "/sdcard/Android/data/com.mori.screenhelper/files/keytap"
-
+        const val KEY_BINARY = "binary"
         /** shell 可执行位置。 */
         const val STAGED_PATH = "/data/local/tmp/keytap"
 
