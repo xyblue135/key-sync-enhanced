@@ -11,6 +11,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.nativeKeyCode
 import com.devoid.keysync.domain.injection.IntervalSampler
 import com.devoid.keysync.domain.injection.LandingAnchor
+import com.devoid.keysync.domain.injection.WheelOrbit
 import com.devoid.keysync.model.AreaMath
 import com.devoid.keysync.model.ClickMacro
 import com.devoid.keysync.model.AppConfig
@@ -1131,6 +1132,11 @@ class EventHandler(
     val wheelCenterPosition: Offset get() = wheelCenter
     val wheelRadiusPx: Float get() = wheelRadius
     private val wheelStepDeg = 30f
+    /**
+     * 轮盘触点的几何拟真。旧实现把触点精确放在 `中心 + 半径·(cosθ, sinθ)` 上，
+     * 转起来是一条正圆（半径方差 0、每圈闭合到同一点）——见 [WheelOrbit] 的注释。
+     */
+    private val wheelOrbit = WheelOrbit()
 
     private fun keyId(keyCode: Int): Int =
         keyIdMap.getOrPut(keyCode) { nextKeyId++ }
@@ -1519,8 +1525,11 @@ class EventHandler(
                     // Drag the same finger that opened the wheel, around this button.
                     wheelControlPointerId = pointerId
                     mappingPressed[keyId(keyCode)] = true
-                    eventInjector.injectPointer(pointerId, wheelCenter)
-                    _wheelCursor.value = wheelCenter
+                    // 落点由 WheelOrbit 采样：不是精确圆心，边界也从这一刻起随机化。
+                    val start = wheelOrbit.begin(wheelCenter, wheelRadius)
+                    wheelOffset = start - wheelCenter
+                    eventInjector.injectPointer(pointerId, start)
+                    _wheelCursor.value = start
                 } else {
                     val handler = normalHandler(mode)
                     val id = keyId(keyCode)
@@ -1625,6 +1634,7 @@ class EventHandler(
 
     private fun stopWheel() {
         if (!wheelActive) return
+        wheelOrbit.end()
         eventInjector.releasePointer(wheelPointerId)
         wheelActive = false
         _wheelCursor.value = null
@@ -1635,10 +1645,13 @@ class EventHandler(
     fun handlePointerMove(position: Offset): Boolean {
         if (wheelActive) {
             val previous = _wheelCursor.value ?: wheelCenter
-            wheelOffset = withinWheel(wheelOffset + position, wheelRadius)
+            // 意图位移允许略微超出可见半径（1.15×）：多出来的部分只用来决定贴边界时
+            // 的角度，反向拉动时不会出现死区。真正的落点由 WheelOrbit 生成——超出半径
+            // 时贴着一条不规则闭合曲线走，而不是被投影到正圆上。
+            wheelOffset = withinWheel(wheelOffset + position, wheelRadius * 1.15f)
             // 轮盘是独立按钮的 360° 交互，只受自己的半径和屏幕边缘约束，
             // 不能套用射击模式的鼠标活动范围（否则左侧轮盘会被拉到右侧准心附近）。
-            val target = clampToScreen(wheelCenter + wheelOffset)
+            val target = clampToScreen(wheelOrbit.placeAtIntent(wheelOffset))
             // Use coalesced deltas, as aiming does, to avoid a high-polling mouse backlog.
             if (target != previous) eventInjector.updatePointerPosition(wheelControlPointerId, target - previous)
             _wheelCursor.value = target
@@ -2024,15 +2037,15 @@ class EventHandler(
     fun handleScroll(delta: Float): Boolean {
         if (!wheelActive) return false
         wheelAngleDeg += delta * wheelStepDeg
-        val rad = Math.toRadians(wheelAngleDeg.toDouble())
-        val x = wheelCenter.x + wheelRadius * kotlin.math.cos(rad).toFloat()
-        val y = wheelCenter.y + wheelRadius * kotlin.math.sin(rad).toFloat()
-        // 轮盘触点要绕中心旋转到「绝对位置 (x, y)」，必须用 transFormGesture（内部
+        val rad = Math.toRadians(wheelAngleDeg.toDouble()).toFloat()
+        // 角度精确（它决定选中的扇区），半径交给 WheelOrbit：外圈是一条每次按下都
+        // 重新采样、并缓慢呼吸的不规则闭合曲线。旧实现是 R·(cosθ, sinθ) —— 正圆。
+        val target = clampToScreen(wheelOrbit.placeAtAngle(rad))
+        // 轮盘触点要绕中心旋转到「绝对位置」，必须用 transFormGesture（内部
         // updatePointer 绝对定位）。不能用 updatePointerPosition——那是 offsetPointer
         // 累加偏移，会把绝对坐标当成增量无限漂移，转几下触点就飞出屏幕。
-        wheelOffset = Offset(x, y) - wheelCenter
+        wheelOffset = target - wheelCenter
         // 同上：轮盘只按屏幕边缘兜底，不进入射击模式的鼠标活动范围。
-        val target = clampToScreen(Offset(x, y))
         eventInjector.transFormGesture(wheelControlPointerId, target)
         _wheelCursor.value = target
         return true
@@ -2268,6 +2281,7 @@ class EventHandler(
         stopAllKeyJitter()
         cancelExtraTapSequence()
         wheelActive = false
+        wheelOrbit.end()
         _wheelCursor.value = null
         wheelPointerId = -1
         mouseHoldKeys = items.filterIsInstance<DraggableItem.FixedKey>()
@@ -2396,6 +2410,7 @@ class EventHandler(
         stopAllKeyJitter()
         cancelExtraTapSequence()
         wheelActive = false
+        wheelOrbit.end()
         _wheelCursor.value = null
         wheelPointerId = -1
         shootingMode = false
