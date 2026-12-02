@@ -27,7 +27,7 @@ import java.util.Locale
  * 3. 对照 [TouchDeviceResolver] 解析出的 deviceId，确认 `getDeviceId()` 是否
  *    对得上真实触摸屏、`getDevice()` 是否仍为 null。
  *
- * 采集的字段与判定方式见 docs/DETECTION_SURFACE.md。采完的文本可以直接
+ * 采集的字段与判定方式见 README §8.4 与 §14。采完的文本可以直接
  * 复制到认领记录里，作为每次改动的对照基线。
  *
  * 只在 debug 源集里存在，release 包不会包含这个类。

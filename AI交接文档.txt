@@ -33,8 +33,11 @@ minSdk 29，targetSdk 36
 ⚠ namespace 与 applicationId 不一致是**有意设计**。不要为了"整洁"去改 namespace，
    那会导致全项目包路径搬迁。
 
-文档位置：仓库根目录的 AI交接文档.txt（本文件）；uinput 辅助程序的 C 源码已从
-    临时工作目录收进仓库：tools/keytap/（含构建说明 tools/keytap/README.md）。
+文档位置：仓库根目录固定只保留三个文档（2026-12-02 起）：
+    README.MD                唯一的项目主文档（架构/构建/红线/检测面/附录）
+    AI交接文档.txt            本文件（给下一个 AI 的总入口）
+    项目优化与面试问答.txt     技术亮点与面试问答（30+ 问）
+    uinput 辅助程序的 C 源码在 tools/keytap/keytap.c，构建步骤见 README §10。
 
 
 三、用户是谁、要什么、什么不能碰
@@ -46,7 +49,8 @@ minSdk 29，targetSdk 36
   - 每个功能必须有**独立开关**，可按需启用/禁用；强度要有滑杆。
   - 功能迭代用**版本号推进**：一次改一个主题，升 versionCode，打 tag，跑 CI。
   - 中文沟通。不要反问他"要不要我继续"，直接做完再说结果。
-  - 文档必须同步：docs/CHANGELOG_ENHANCED.md、docs/DETECTION_SURFACE.md、README.MD。
+  - 文档只保留三份：README.MD、AI交接文档.txt、项目优化与面试问答.txt；
+    改功能时同步 README 对应章节，不要再新建 docs/ 下的文件。
   - 改完必须装到真机让他自己试，并告诉他验证步骤。
 
 3.2 他的游戏与用法
@@ -54,7 +58,7 @@ minSdk 29，targetSdk 36
   实际输入设备：一个 G502 类游戏鼠标（有侧键）+ 普通键盘。
 
 3.3 他对"风险"的真实关注点（按他自己提出的顺序）
-  1) 被检测出来（最重要）——见 docs/DETECTION_SURFACE.md
+  1) 被检测出来（最重要）——见 README §8 与 §14
   2) 手感/跟手/移动是否正常
   3) 高级功能是否也需要增强隐蔽性（他自己会盯着轨迹图看）
 
@@ -228,7 +232,7 @@ minSdk 29，targetSdk 36
     cd D:\2document\00_github\key-sync-enhanced
     .\gradlew.bat --offline -q :app:testDebugUnitTest :app:assembleRelease
 
-构建卡住 / 增量编译抽风时（用户自己的排障笔记在根目录 运行命令.txt，照抄）：
+构建卡住 / 增量编译抽风时（命令见 README §11，照抄）：
     .\gradlew.bat --stop
     # 关掉 Android Studio，再删生成目录
     Remove-Item -Recurse -Force .\app\build
@@ -290,13 +294,13 @@ minSdk 29，targetSdk 36
     MainActivity / MainActivityViewModel  设置页与状态中心的桥
 
 文档
+    README.MD                        唯一的项目主文档：§5 硬性约束 / §6 回归风险 /
+                                     §8 检测风险 / §10 keytap 重编 / §11 CI /
+                                     §12 预设格式 / §13 兼容性 / §14 检测面 /
+                                     §15 已知未解决 / §16 自检清单
     AI交接文档.txt                    本文件（给下一个 AI 的总入口）
-    tools/keytap/README.md            二进制怎么编、协议、部署、验证、遗留问题
-    tools/keytap/keytap.c             随包二进制的源码（assets/keytap 的来源）
-    docs/DETECTION_SURFACE.md         检测面清单（改隐蔽性前必读，§2.1 讲几何理想性）
-    docs/CHANGELOG_ENHANCED.md        版本变更（5.2–5.4.6 只写在提交信息里，5.4.7 起恢复）
-    docs/ISSUES.md                    实测确认但当前架构解决不了的问题
-    README.MD                         §5 硬性约束 / §6 回归风险清单 / §8 检测风险
+    项目优化与面试问答.txt             30+ 个技术问题与回答，面试前直接过一遍
+    tools/keytap/keytap.c            随包二进制的源码（assets/keytap 的来源）
 
 
 十、如果你（下一个 AI）要继续做，建议顺序

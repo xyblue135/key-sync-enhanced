@@ -209,7 +209,7 @@ KEY_F13 ... KEY_F24                → 额外键被当成键盘键（可绑定�
 完全没有输出                        → 固件级功能，无解
 ```
 
-真机验收流程见 `docs/MOUSE_AND_MACROS.md`。
+真机验收流程见 §16。
 
 ### 3.3 应用内更新（自动检查 + 一键安装）
 
@@ -259,7 +259,7 @@ KEY_F13 ... KEY_F24                → 额外键被当成键盘键（可绑定�
 | 触点参数 | 按压期间**持续随机游走**（`ContactDrift`）：压力 `0.55–1.00` 且与 `size` 相关（`size = 0.62 + 压力×0.36 ± 0.015`），`touchMajor` 在 12–48px 内漂移、`touchMinor = major × 0.86–0.96`。旧实现只在 DOWN 采样一次、整段手势恒定 |
 | 关闭行为 | 两路拟人化都关闭时恢复固定压力/面积；强度最低 1（几乎零偏移），不启动位置循环 |
 
-拟人化是全局设置，对所有预设统一生效。4.0 起它不只改轨迹与触点参数：事件的 `deviceId`（真实触摸屏）、`eventTime`（反推采集延迟）、历史采样点数也一并真实化，见 §8.1 与 `docs/DETECTION_SURFACE.md`。
+拟人化是全局设置，对所有预设统一生效。4.0 起它不只改轨迹与触点参数：事件的 `deviceId`（真实触摸屏）、`eventTime`（反推采集延迟）、历史采样点数也一并真实化，见 §8.1 与 §14。
 
 ### 3.6 快捷换位（1/2 / X）与横竖屏投影
 
@@ -555,7 +555,7 @@ DataStore 文件名为 `app_configurations`，键定义集中在 `DataStoreManag
 ## 7. 与下一个 AI 的协作建议
 
 - **先读根目录的 [`AI交接文档.txt`](AI交接文档.txt)**。那里有完整背景、当前状态、红线清单、待办优先级和操作手册；本 README 只管代码结构。
-- uinput 辅助程序的源码与构建说明在 [`tools/keytap/`](tools/keytap/README.md)（构建命令已验证可逐字节复现）。
+- uinput 辅助程序的源码在 `tools/keytap/keytap.c`，构建命令已验证可逐字节复现，见 §10。
 - **先 `Read` 再改**。状态耦合很重（`FloatingWindowStateManager` 946 行、`EventHandler` 856 行），凭猜测改动的代价很高。
 - 涉及坐标 / 布局基准 / 预设加载 → 回看第 5 节。
 - 涉及 WASD / 开火 / 注入触点 → 回看第 6.1 节。
@@ -620,7 +620,7 @@ DataStore 文件名为 `app_configurations`，键定义集中在 `DataStoreManag
 ### 8.1.2 行为特征
 
 - 4.0 把「每次重新撒点」改成了锚点模型：同一按钮的落点方差明显下降、随时间缓慢漂移，接近真人重复按键的形态。
-- 5.4.7 修掉了最容易被读出来的一条：**轮盘曾经是数学意义上的正圆**（半径方差 0、每圈闭合误差 0、角增量恒为 30°）。真人绕圈做不到，而且判据一个手势就够。现在每次按住重新采样一条不规则闭合曲线（谐波 + 呼吸 + 圆心漂移 + 抖动），角度仍由滚轮格数决定，选中的项目不变。见 `docs/DETECTION_SURFACE.md` §2.1。
+- 5.4.7 修掉了最容易被读出来的一条：**轮盘曾经是数学意义上的正圆**（半径方差 0、每圈闭合误差 0、角增量恒为 30°）。真人绕圈做不到，而且判据一个手势就够。现在每次按住重新采样一条不规则闭合曲线（谐波 + 呼吸 + 圆心漂移 + 抖动），角度仍由滚轮格数决定，选中的项目不变。见 §14。
 - 宏的节奏、WASD 换向曲线、开火连点这些仍然是程序生成的。拟人化能降低规律性，但消除不了。
 - 5.4.8 让宏/连按/双击的**落点**也带抖动（锚点 + Rayleigh，最大 6px × 强度）：这些路径以前每一步都精确落在配置像素上，σ_x = σ_y = 0，是最省算力的一种判据。
 - 5.4.10 修掉了一个更显眼的问题：Shizuku 的用户服务独立于应用生命周期，卸载重装/进程被杀后会留下**孤儿的 uinput 虚拟触摸屏**（实测累积 11 个同名 `fts_ts`）。现在建新设备前先清理孤儿进程。
@@ -685,3 +685,185 @@ release 包不包含这个 Activity（只在 debug 源集与 `app/src/debug/Andr
 - **修复**：Android 11+ 给悬浮窗参数显式设置 `fitInsetsTypes = 0`、`fitInsetsSides = 0`，禁止拟合系统栏，窗口固定从屏幕左上角全屏开始（`FloatingBubbleService.init()`）。
 - **排查手段**：仍偶发时看日志 `KeySyncLayout` 里的 `origin`，非 `(0,0)` 即命中此问题；必要时补一次强制 `updateViewLayout` 让窗口重新贴合。
 - **红线**：不要靠「把坐标往上减一个状态栏高度」来修，这会在正常启动时反向偏移；问题在窗口原点，不在预设坐标。
+
+---
+
+## 10. 附录 A：keytap 重编与部署
+
+`keytap` 是随包的 aarch64 动态链接二进制（14,064 字节），源码在
+`tools/keytap/keytap.c`，随包文件在 `app/src/main/assets/keytap`。
+
+```powershell
+$ndk = "$env:LOCALAPPDATA\Android\Sdk\ndk\28.0.13004108"
+$bin = "$ndk\toolchains\llvm\prebuilt\windows-x86_64\bin"
+
+& "$bin\aarch64-linux-android29-clang.cmd" -O2 -Wall -Wextra `
+    -o keytap_dyn keytap.c
+
+Copy-Item keytap_dyn .\app\src\main\assets\keytap -Force
+```
+
+- 用 NDK 28.0.13004108 + 上述参数编出的产物与仓库里的 `assets/keytap`
+  **SHA-256 完全一致**（`89D41889…B30E1C5E`）。
+- 换 NDK 版本后大小/哈希会变，只要 `readelf` 显示 aarch64 动态链接、真机能
+  建出设备即可。
+- 不需要 `-static`（静态版约 2.1MB），动态版依赖系统 `libc.so / liblog.so`。
+- **必须放 `assets/`，不能放 `jniLibs/`**：`extractNativeLibs=false` 时
+  jniLibs 不会被打包成可读文件。
+
+验证：
+
+```bash
+adb logcat -s KeytapUserService     # keytap ready: name=fts_ts raw=1199x2607 uid=2000
+adb shell dumpsys input | grep -c 'vendor=0x1234'   # 期望 1
+adb shell ps -A | grep keytap                        # 期望 2 行
+adb logcat -s UinputDaemon                           # frame ids=[5] → frame ids=[]
+```
+
+已知遗留：`keytap.c` 的 `bus/vendor/product` 仍是 uinput 示例默认值
+（`0x0006/0x1234/0x5678`），真实面板是 `0x001c/0x0000/0x0000`。改常量后重编
+即可，见 §15。
+
+## 11. 附录 B：CI / 发版与排障
+
+发版流程：
+
+```bash
+# 1. 改 app/build.gradle.kts：versionCode +1，versionName = "X.Y.Z-android16"
+# 2. 本地验证
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+
+# 3. 提交、打 tag、推送（tag 必须等于 v{versionName}）
+git add -A && git commit -m "feat(X.Y.Z): ..."
+git tag -a vX.Y.Z-android16 -m "一句话"
+git push origin master && git push origin vX.Y.Z-android16
+
+# 4. 看流水线
+gh run list --limit 3
+```
+
+CI 规则（`.github/workflows/`）：
+
+- tag 触发 Release：先校验 `tag == v{versionName}`，再跑单测 + lint，用
+  Secrets 里的 keystore 签 release APK，最后创建 GitHub Release；
+- push master 触发 Android Checks（单测 + lint）；
+- 签名 Secret：`KEYSTORE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`；
+- 本地没有 keystore 时 `assembleRelease` 会主动失败，避免误发未签名包。
+
+构建卡住/增量编译异常：
+
+```powershell
+.\gradlew.bat --stop
+# 关闭 Android Studio
+Remove-Item -Recurse -Force .\app\build
+.\gradlew.bat clean build -x test
+```
+
+SDK 路径在 `local.properties`：`sdk.dir=C:\Users\<user>\AppData\Local\Android\Sdk`。
+
+装机与日志：
+
+```bash
+adb install -r app\build\outputs\apk\release\app-release.apk
+adb shell dumpsys package com.mori.screenhelper | grep versionName
+adb logcat -s UinputDaemon
+adb logcat -s KeytapUserService
+adb logcat -s EventProbe          # 仅 debug 包
+```
+
+## 12. 附录 C：预设 JSON 速查
+
+预设源文件在 `data/mapping/`，构建时作为 assets 打包；运行时由
+`MappingPresetRepository` 读取、校验、转换成内部 `DraggableItem`。
+
+坐标两种模式：
+
+```json
+{ "coordinateMode": "normalized", "x": 0.80, "y": 0.82 }
+{ "coordinateMode": "pixel", "targetWidth": 1080, "targetHeight": 2400, "x": 864, "y": 1968 }
+```
+
+常用 item 类型：
+
+```json
+{ "type": "KEY", "keyCode": "SPACE", "x": 0.80, "y": 0.82, "size": 0.055 }
+{ "type": "FIXED", "itemType": "FIRE", "x": 0.91, "y": 0.70, "size": 0.06 }
+{ "type": "CANCELABLE", "keyCode": "Q", "x": 0.80, "y": 0.70,
+  "cancelX": 0.88, "cancelY": 0.78, "size": 0.05 }
+{ "type": "WASD", "x": 0.04, "y": 0.63, "scale": 0.95,
+  "centerX": 0.1025, "centerY": 0.6925 }
+```
+
+- WASD 是逻辑组，运行时自动算四个斜向；不要再单独添加 W/A/S/D KEY；
+- FIXED 的 FIRE / SHOOTING_MODE / SCOPE 使用 AppConfig 里的全局按键；
+- 加载时会检查重复 keyCode，冲突写入 Logcat：`Mapping conflict: keyCode ...`；
+- 新增预设：复制 `templates/blank.json` → 改 `id/name/description/items` →
+  放入分类目录 → 在 `data/mapping/index.json` 增加索引。
+
+## 13. 附录 D：兼容性清单（历史已处理）
+
+- **键盘状态容器**：固定数组改为 HashSet/HashMap，厂商特殊 keyCode 不再越界；
+- **DataStore 容错**：`ignoreUnknownKeys / isLenient / coerceInputValues`，
+  解析失败回退默认值，新增字段不会让旧配置读不出来；
+- **多指 downTime**：整个手势共用一个 downTime，否则多指被拆成多次单指手势；
+- **事件入队顺序**：无界 Channel + 主线程同步 `trySend` + 单消费者，UP 不会
+  插到 DOWN 前面；重复 DOWN 降级为 MOVE；
+- **按键状态机**：UP 后可靠回到 false，修复「隔次吞键」；
+- **映射键空间**：`wasdMap` 与 `keyMap` 分离，修复 `KEYCODE_1=8=MASK_D` 冲突；
+- **默认键位**：FIRE→左键、SCOPE→右键、SHOOTING_MODE→中键，修复左右键无反应；
+- **重映射**：切换前 `eventInjector.clear()`，避免孤儿触点；
+- **多指容量**：活动 pointer 上限 10 → 16；
+- **触点几何**：补 touchMajor/Minor/toolMajor/Minor（24px），避免部分引擎忽略；
+- **ACTION_POINTER 越界**：索引超出时降级为 ACTION_MOVE，避免整条手势被丢弃；
+- **预设切换热键**：DOWN 走映射、UP 才切换；切换前拍快照、切换后重放按住的键，
+  并恢复射击模式常驻触点；
+- **鼠标瞄准**：捕获后读 `AXIS_RELATIVE_X/Y`，raw 差值兜底；灵敏度改为
+  `3f × value`；
+- **注入延迟**：ASYNC 注入、专用单线程队列、去掉每事件 sliceArray 分配；
+- **预设系统**：稳定 JSON Schema、normalized/pixel 坐标、22 个内置预设、
+  导入导出、冲突诊断、热键总开关默认关闭。
+
+## 14. 附录 E：检测面速查
+
+| # | 判据 | 说明 | 当前处理 |
+| --- | --- | --- | --- |
+| 1 | 落点方差 | 同一按钮多次按压的散布 | 稳定锚点 + Rayleigh 抖动 |
+| 2 | 按住时长 | down→up 间隔分布 | 对数正态（中位 62ms，长尾 125ms） |
+| 3 | 宏节奏 | 固定间隔/长尾 | 对数正态按住时长；间隔保留用户配置 |
+| 4 | 摇杆轨迹 | 直线/圆弧/抖动幅度 | 弧线过渡 + Catmull-Rom 乱线 + 衰减晃动 |
+| 5 | 轨迹节奏 | 每次相同步数/步长 | 步数 4–7、步间 14–34ms、补发 42–78px |
+| 6 | 多指相关性 | 多指压力/面积同步变化 | 每触点独立漂移；本面板不上报压力，输出常量 |
+| 7 | 轮盘几何 | 半径方差/闭合误差/角增量 | 每次按住重采样不规则闭合曲线 |
+| 8 | 脚本落点 | 宏/连按坐标是否固定 | 复用落点锚点模型，最大 6px × 强度 |
+| 9 | 回放一致性 | 同一段操作是否逐点重复 | 回放库原样重放，属于强特征，只用于复查 |
+| 10 | 悬浮窗遮挡标记 | `FLAG_WINDOW_IS_OBSCURED` | 仍为 true，当前架构无法消除 |
+| 11 | 虚拟设备标识 | `Identifier / sysfs 路径 / 热插拔` | 仍为 uinput 默认值，待 P1 处理 |
+| 12 | 权限组合 | 悬浮窗 + 读应用列表 + 安装 APK + Shizuku | 包名/窗口标题已中性化，组合仍在 |
+
+## 15. 附录 F：已知未解决
+
+- **P1 虚拟设备标识**：`bus=0x0006 / vendor=0x1234 / product=0x5678` 仍是
+  uinput 示例默认值，真实面板是 `0x001c/0x0000/0x0000`；`getVendorId()` 是公开
+  API，改常量重编即可（步骤见 §10）。
+- **P2 遮挡标记**：只要悬浮窗可见且与触摸点重叠，`FLAG_WINDOW_IS_OBSCURED`
+  必为 true；`alpha=0` 会导致 NOT_VISIBLE → 输入不派发 → ANR，
+  `TOUCH_OCCLUSION_NONE` 在 Android 17 已移除。唯一方向是缩小输入接收窗，
+  但必须先把「摇杆几何测量」与「窗口尺寸」解耦，属于独立工程。
+- **P3 其它**：宏节奏仍部分依赖用户配置；虚拟设备 Classes 与真实面板不完全
+  一致；连点 cadence 仍是区间均匀采样，可改对数正态。
+
+## 16. 附录 G：稳定性自检清单
+
+发版前至少过一遍：
+
+1. `.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` 全绿；
+2. 冷启动悬浮窗，确认通知栏 4 个按钮（关闭/隐藏/录制/编辑）文字完整；
+3. 按下每个按键，确认无残留触点、无按键间连线；
+4. 多指同时按 WASD + 开火 + 瞄准，确认三指都生效；
+5. 触摸一次屏幕后键鼠仍可用（焦点交接）；
+6. 开关一次暂停/编辑，确认 Ctrl+C/V 可用；
+7. `dumpsys input | grep -c 'vendor=0x1234'` 为 1，`ps -A | grep keytap` 为 2；
+8. 录一段 → 停止 → 回放库 → 回放，确认结束后映射恢复；
+9. 旋转屏幕/重启应用，确认按钮位置和摇杆几何正常；
+10. 卸载重装后确认没有残留虚拟触摸屏。
+
