@@ -142,6 +142,11 @@ fun SettingsScreen(
     overlaySinkWidthDp: Int = 60,
     overlaySinkHeightDp: Int = 30,
     onSetOverlaySinkSize: (Int, Int) -> Unit = { _, _ -> },
+    /** 内核级注入（uinput）开关与运行状态。 */
+    uinputEnabled: Boolean = false,
+    uinputActive: Boolean = false,
+    uinputError: String? = null,
+    onSetUinputEnabled: (Boolean) -> Unit = {},
     /** 光标渲染刷新率（Hz），默认 60；只影响显示。 */
     cursorRenderHz: Int = 60,
     onSetCursorRenderHz: (Int) -> Unit = {},
@@ -531,6 +536,63 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f),
                             onValueChange = {
                                 onSetOverlaySinkSize(overlaySinkWidthDp, it.roundToInt())
+                            }
+                        )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    var showUinputConfirm by remember { mutableStateOf(false) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("内核级注入（uinput）", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                when {
+                                    !uinputEnabled -> "关闭。当前走系统注入接口。"
+                                    uinputActive -> "已启用：系统中存在一个真实的输入设备。"
+                                    else -> "已请求启用，正在建立或已失败。"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (uinputEnabled && !uinputActive) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            uinputError?.takeIf { uinputEnabled }?.let {
+                                Text(it, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        Switch(
+                            checked = uinputEnabled,
+                            onCheckedChange = { want ->
+                                if (want) showUinputConfirm = true else onSetUinputEnabled(false)
+                            }
+                        )
+                    }
+                    if (showUinputConfirm) {
+                        AlertDialog(
+                            onDismissRequest = { showUinputConfirm = false },
+                            title = { Text("启用内核级注入？") },
+                            text = {
+                                Text(
+                                    "这项功能会通过 Shizuku 的 shell 权限，在系统里创建一个" +
+                                        "**真实的触摸屏设备**，并由它发出触摸事件。\n\n" +
+                                        "好处：注入事件的设备来源、时间戳、历史采样都由内核产生，" +
+                                        "应用层无法用普通注入接口伪造这些字段。\n\n" +
+                                        "需要注意：\n" +
+                                        "• 名为「屏幕助手」的真实输入设备会出现在系统设备列表里；\n" +
+                                        "• 服务重启后约 1 秒内按键无响应（设备重新枚举）；\n" +
+                                        "• 建立失败会自动退回普通注入，功能不受影响；\n" +
+                                        "• 依赖 Shizuku 已授权，撤销授权后立即失效；\n" +
+                                        "• 属于实验功能，出问题时优先关闭它再排查。",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    showUinputConfirm = false
+                                    onSetUinputEnabled(true)
+                                }) { Text("我了解，启用") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showUinputConfirm = false }) { Text("取消") }
                             }
                         )
                     }

@@ -279,6 +279,12 @@ class MainActivityViewModel @Inject constructor(
     fun setOverlaySinkCorner(corner: Int) = stateManager.setOverlaySinkCorner(corner)
     fun setOverlaySinkSize(widthDp: Int, heightDp: Int) =
         stateManager.setOverlaySinkSize(widthDp, heightDp)
+
+    /** 内核级注入（uinput）：开关、运行状态与失败原因。 */
+    val uinputSetting: StateFlow<Boolean> = stateManager.uinputSetting
+    val uinputActive: StateFlow<Boolean> = stateManager.uinputActive
+    val uinputError: StateFlow<String?> = stateManager.uinputError
+    fun setUinputEnabled(enabled: Boolean) = stateManager.setUinputEnabled(enabled)
     fun setStatusBarVisible(visible: Boolean) = stateManager.setStatusBarVisible(visible)
     fun setMouseJumpThreshold(px: Int) = stateManager.setMouseJumpThreshold(px)
     fun setMouseModeLatch(enabled: Boolean) = stateManager.setMouseModeLatch(enabled)

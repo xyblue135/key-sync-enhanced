@@ -229,6 +229,9 @@ class MainActivity : ComponentActivity() {
                     val overlaySinkCorner by viewModel.overlaySinkCorner.collectAsStateWithLifecycle()
                     val overlaySinkWidthDp by viewModel.overlaySinkWidthDp.collectAsStateWithLifecycle()
                     val overlaySinkHeightDp by viewModel.overlaySinkHeightDp.collectAsStateWithLifecycle()
+                    val uinputEnabled by viewModel.uinputSetting.collectAsStateWithLifecycle()
+                    val uinputActive by viewModel.uinputActive.collectAsStateWithLifecycle()
+                    val uinputError by viewModel.uinputError.collectAsStateWithLifecycle()
                         val statusBarVisible by viewModel.statusBarVisible.collectAsStateWithLifecycle()
                         val mouseJumpThresholdPx by viewModel.mouseJumpThresholdPx.collectAsStateWithLifecycle()
                         val mouseModeLatch by viewModel.mouseModeLatch.collectAsStateWithLifecycle()
@@ -314,6 +317,10 @@ class MainActivity : ComponentActivity() {
                             overlaySinkWidthDp = overlaySinkWidthDp,
                             overlaySinkHeightDp = overlaySinkHeightDp,
                             onSetOverlaySinkSize = viewModel::setOverlaySinkSize,
+                            uinputEnabled = uinputEnabled,
+                            uinputActive = uinputActive,
+                            uinputError = uinputError,
+                            onSetUinputEnabled = viewModel::setUinputEnabled,
                             statusBarVisible = statusBarVisible,
                             onSetStatusBarVisible = viewModel::setStatusBarVisible,
                             mouseJumpThresholdPx = mouseJumpThresholdPx,

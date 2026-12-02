@@ -123,7 +123,7 @@ class ShizukuSystemServerAPi(private val context: Context) {
         val screen = context.resources.displayMetrics
         val panel = resolvePanelRange()
         val ok = daemon.start(
-            deviceName = deviceName,
+            name = deviceName,
             panelMaxX = panel.maxX,
             panelMaxY = panel.maxY,
             screenW = screen.widthPixels,
