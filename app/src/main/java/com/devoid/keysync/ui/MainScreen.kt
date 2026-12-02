@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomAppBar
@@ -222,6 +223,7 @@ fun MainScreen(
     viewModel: MainActivityViewModel,
     snackbarHostState: SnackbarHostState,
     onNavigateToSettings: () -> Unit,
+    onNavigateToReplay: () -> Unit = {},
     onPackageIconClick: (String) -> Unit,
     onApplyPreset: (String, String) -> Unit = { _, _ -> }
 ) {
@@ -385,6 +387,12 @@ fun MainScreen(
                             .fillMaxWidth()
                             .weight(1f)
                     )
+                    IconButton(onClick = onNavigateToReplay) {
+                        Icon(
+                            Icons.Rounded.PlayArrow,
+                            contentDescription = stringResource(R.string.replay_open_library)
+                        )
+                    }
                     IconButton(onClick = onNavigateToSettings) {
                         Icon(
                             Icons.Rounded.Settings,

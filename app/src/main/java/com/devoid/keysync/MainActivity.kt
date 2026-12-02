@@ -53,6 +53,7 @@ import com.devoid.keysync.model.UpdateState
 import com.devoid.keysync.service.FloatingBubbleService
 import com.devoid.keysync.ui.AboutScreen
 import com.devoid.keysync.ui.MainScreen
+import com.devoid.keysync.ui.ReplayLibraryScreen
 import com.devoid.keysync.ui.SettingsScreen
 import com.devoid.keysync.ui.theme.KeySyncTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -67,6 +68,9 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         val INTENT_ACTION_SETTINGS = "navigateToSettings"
+
+        /** 通知栏「打开回放库」：直接落到回放库页面。 */
+        const val EXTRA_OPEN_REPLAY = "openReplay"
 
         /** Package of the Shizuku app: the only place its permission can be granted. */
         const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
@@ -83,6 +87,9 @@ class MainActivity : ComponentActivity() {
             if (it == INTENT_ACTION_SETTINGS) {
                 navigateTo.value = SettingsScreen
             }
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_REPLAY, false)) {
+            navigateTo.value = ReplayLibraryScreen
         }
         setContent {
             val uiState by viewModel.shizukuState.collectAsStateWithLifecycle()
@@ -169,6 +176,9 @@ class MainActivity : ComponentActivity() {
                             appName = getString(R.string.app_name),
                             onNavigateToSettings = {
                                 navController.navigate(route = SettingsScreen)
+                            },
+                            onNavigateToReplay = {
+                                navController.navigate(route = ReplayLibraryScreen)
                             },
                             onPackageIconClick = { packageName ->
                                 if (checkUiState(
@@ -403,6 +413,9 @@ class MainActivity : ComponentActivity() {
                                 // 而「保存并切换预设」需要留在设置页继续操作。
                             })
                     }
+                    composable<ReplayLibraryScreen> {
+                        ReplayLibraryScreen(onNavigateBack = navController::popBackStack)
+                    }
                     composable<AboutScreen> {
                         val updateState by viewModel.updateState.collectAsStateWithLifecycle()
                         AboutScreen(
@@ -444,6 +457,9 @@ class MainActivity : ComponentActivity() {
             if (it == INTENT_ACTION_SETTINGS) {
                 navigateTo.value = SettingsScreen
             }
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_REPLAY, false)) {
+            navigateTo.value = ReplayLibraryScreen
         }
     }
 
@@ -600,3 +616,6 @@ object SettingsScreen
 
 @Serializable
 object AboutScreen
+
+@Serializable
+object ReplayLibraryScreen

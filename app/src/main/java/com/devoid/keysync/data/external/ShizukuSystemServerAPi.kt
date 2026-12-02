@@ -79,23 +79,29 @@ class ShizukuSystemServerAPi(private val context: Context) {
         const val INJECT_MODE_ASYNC = 0
     }
 
-    fun getEventHandler(): EventHandler {
-       return EventHandler(object : EventInjectorImpl(){
-           override fun inject(event: InputEvent) {
-               // 优先走内核级注入（uinput）。它建的是真实输入设备：deviceId 由系统
-               // 真实分配、时间戳由内核打、系统里没有"注入事件"记录。不可用或未开启
-               // 时回退到 injectInputEvent。
-               if (uinputEnabled && event is MotionEvent && daemon.isReady) {
-                   val frame = toDaemonFrame(event)
-                   if (frame != null) {
-                       daemon.sendFrame(frame)
-                       return
-                   }
-               }
-               injectInputEvent(event)
-           }
-       })
+    /**
+     * 与 [getEventHandler] 共用的注入器。
+     *
+     * 回放（[com.devoid.keysync.service.ReplayCoordinator]）必须复用同一个实例，
+     * 否则两套 EventManager 各自维护触点集合，会在游戏里出现重复/卡住的手指。
+     */
+    val injector: EventInjectorImpl = object : EventInjectorImpl() {
+        override fun inject(event: InputEvent) {
+            // 优先走内核级注入（uinput）。它建的是真实输入设备：deviceId 由系统
+            // 真实分配、时间戳由内核打、系统里没有"注入事件"记录。不可用或未开启
+            // 时回退到 injectInputEvent。
+            if (uinputEnabled && event is MotionEvent && daemon.isReady) {
+                val frame = toDaemonFrame(event)
+                if (frame != null) {
+                    daemon.sendFrame(frame)
+                    return
+                }
+            }
+            injectInputEvent(event)
+        }
     }
+
+    fun getEventHandler(): EventHandler = EventHandler(injector)
 
     /**
      * 把一条 MotionEvent 的**当前触点集合**翻译成守护进程的一帧。

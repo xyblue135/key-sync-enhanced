@@ -1,8 +1,10 @@
 package com.devoid.keysync.domain
 
+import kotlinx.serialization.Serializable
 import kotlin.math.hypot
 
 /** 触点的一个采样点：屏幕坐标（px），时间相对录制开始。 */
+@Serializable
 data class TrajectoryPointSample(val timeMs: Long, val x: Float, val y: Float)
 
 /**
@@ -11,6 +13,7 @@ data class TrajectoryPointSample(val timeMs: Long, val x: Float, val y: Float)
  * [upTimeMs] 为 null 表示录制结束时触点仍然按住。
  * 触点来源包括：普通按键、WASD 摇杆、准心、轮盘、点击宏、连按落点、F 滑动、光标拖拽。
  */
+@Serializable
 data class TrajectoryPointerTrack(
     val pointerId: Int,
     val downTimeMs: Long,
@@ -39,9 +42,11 @@ data class TrajectoryPointerTrack(
 }
 
 /** 物理按键 / 鼠标按键的按下与抬起，用于回放里的按键条。 */
+@Serializable
 data class TrajectoryKeyEvent(val timeMs: Long, val keyCode: Int, val pressed: Boolean)
 
 /** 回放用的按钮类型：WASD 摇杆按椭圆绘制，其余按键按方形/圆形绘制。 */
+@Serializable
 enum class TrajectoryItemKind { WASD, BUTTON }
 
 /**
@@ -49,6 +54,7 @@ enum class TrajectoryItemKind { WASD, BUTTON }
  *
  * 只保留回放需要的几何与文案，不持有可变的 [com.devoid.keysync.model.DraggableItem]。
  */
+@Serializable
 data class TrajectoryItemSnapshot(
     val kind: TrajectoryItemKind,
     val label: String,
@@ -58,6 +64,7 @@ data class TrajectoryItemSnapshot(
     val radiusY: Float,
 )
 
+@Serializable
 data class TrajectoryRecording(
     val durationMs: Long,
     val viewportWidth: Float,

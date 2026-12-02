@@ -77,11 +77,13 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.devoid.keysync.MainActivity
 import com.devoid.keysync.R
+import com.devoid.keysync.data.local.ReplayStore
 import com.devoid.keysync.domain.TrajectoryItemKind
 import com.devoid.keysync.domain.TrajectoryItemSnapshot
 import com.devoid.keysync.domain.TrajectoryRecorder
 import com.devoid.keysync.domain.TrajectoryRecording
 import com.devoid.keysync.model.DraggableItem
+import com.devoid.keysync.model.ReplayEntry
 import com.devoid.keysync.util.keyCodeToString
 import com.devoid.keysync.model.DraggableItemType
 import com.devoid.keysync.model.TouchMode
@@ -103,6 +105,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -169,10 +172,11 @@ class FloatingBubbleService : Service() {
         /** 关闭悬浮窗：与设置页「恢复默认」上方的「关闭悬浮窗」同一行为。 */
         private const val ACTION_CLOSE_OVERLAY = "com.mori.screenhelper.action.CLOSE_OVERLAY"
         private const val ACTION_TOGGLE_TRAJECTORY = "com.mori.screenhelper.action.TOGGLE_TRAJECTORY"
+        private const val ACTION_STOP_REPLAY = "com.mori.screenhelper.action.STOP_REPLAY"
 
-        /** 轨迹视频导出通知：与悬浮窗常驻通知分开，避免互相覆盖。 */
+        /** 回放库保存/打开通知：与悬浮窗常驻通知分开，避免互相覆盖。 */
         private const val TRAJECTORY_NOTIFICATION_ID = 2
-        private const val TRAJECTORY_CHANNEL_ID = "trajectory_export"
+        private const val TRAJECTORY_CHANNEL_ID = "trajectory_replay"
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning = _isRunning.asStateFlow()
@@ -189,7 +193,8 @@ class FloatingBubbleService : Service() {
     // 通知刷新监听只允许挂一次：每个通知 action 都会重入 onStartCommand。
     private var notificationObserverStarted = false
     private var trajectoryAutoStopJob: Job? = null
-    private var trajectoryRenderJob: Job? = null
+    private val replayStore by lazy { ReplayStore(File(filesDir, "replays")) }
+    private val replayPill by lazy { ReplayStopPill(this) { ReplayCoordinator.stop() } }
 
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -204,6 +209,7 @@ class FloatingBubbleService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_TRAJECTORY -> toggleTrajectoryRecording()
+            ACTION_STOP_REPLAY -> ReplayCoordinator.stop()
         }
 
         _isRunning.value = true
@@ -254,20 +260,28 @@ class FloatingBubbleService : Service() {
             else R.string.notification_action_show_keys
         )
         val pauseLabel = getString(R.string.overlay_close_overlay)
+        val replayState = ReplayCoordinator.state.value
+        val replaying = replayState.phase != ReplayCoordinator.Phase.IDLE
         return NotificationCompat.Builder(this, CHANNEL_ID).apply {
             setSmallIcon(R.drawable.ic_launcher_foreground)
             setContentTitle(getString(R.string.app_name))
             setContentText(
-                getString(
-                    if (sm.mappingPaused.value) R.string.notification_text_paused
-                    else R.string.notification_text_overlay_running
-                )
+                when {
+                    replayState.phase == ReplayCoordinator.Phase.COUNTDOWN -> getString(
+                        R.string.replay_countdown_notification,
+                        ((replayState.countdownLeftMs + 999L) / 1000L).toInt(),
+                    )
+                    replayState.phase == ReplayCoordinator.Phase.PLAYING -> getString(
+                        R.string.replay_progress_notification,
+                        formatClock(replayState.progressMs),
+                        formatClock(replayState.durationMs),
+                    )
+                    sm.mappingPaused.value -> getString(R.string.notification_text_paused)
+                    else -> getString(R.string.notification_text_overlay_running)
+                }
             )
-            // 折叠态只放得下 3 个 action：关闭悬浮窗 / 隐藏按键 / 录制轨迹。
-            // 「关闭悬浮窗」等价于设置页「恢复默认」上方的同名按钮（停止前台服务），
-            // 暂停映射不再单独提供：暂停后没有可靠的恢复入口，直接关闭更符合直觉。
-            // 添加按键已移到编辑态工具条的「＋」；编辑布局与关闭放到展开态，
-            // 其中「关闭」误触代价最大，故意藏一层。总共 5 个，避免第 6 个被系统吞掉。
+            // 折叠态只放得下 3 个 action：关闭悬浮窗 / 隐藏按键 / 录制（回放中变为停止）。
+            // 展开态再放编辑布局与回放库，总共 5 个，避免第 6 个被系统吞掉。
             setStyle(NotificationCompat.BigTextStyle())
             setContentIntent(settingsPendingIntent())
             setOngoing(true)
@@ -276,23 +290,37 @@ class FloatingBubbleService : Service() {
             setPriority(NotificationCompat.PRIORITY_LOW)
             addAction(0, pauseLabel, servicePendingIntent(ACTION_CLOSE_OVERLAY, 106))
             addAction(0, keysLabel, servicePendingIntent(ACTION_TOGGLE_KEYS, 102))
-            addAction(
-                0,
-                getString(
-                    if (TrajectoryRecorder.isRecording) R.string.notification_action_stop_trajectory
-                    else R.string.notification_action_start_trajectory
-                ),
-                servicePendingIntent(ACTION_TOGGLE_TRAJECTORY, 107)
-            )
+            if (replaying) {
+                addAction(
+                    0,
+                    getString(R.string.replay_stop),
+                    servicePendingIntent(ACTION_STOP_REPLAY, 108)
+                )
+            } else {
+                addAction(
+                    0,
+                    getString(
+                        if (TrajectoryRecorder.isRecording) R.string.notification_action_stop_trajectory
+                        else R.string.notification_action_start_trajectory
+                    ),
+                    servicePendingIntent(ACTION_TOGGLE_TRAJECTORY, 107)
+                )
+            }
             addAction(0, editLabel, servicePendingIntent(ACTION_TOGGLE_EDIT, 101))
+            addAction(0, getString(R.string.replay_open_library), replayLibraryPendingIntent())
         }.build()
     }
 
+    private fun formatClock(ms: Long): String {
+        val total = (ms / 1000L).coerceAtLeast(0L)
+        return "%d:%02d".format(total / 60L, total % 60L)
+    }
+
     /**
-     * 通知栏「录制轨迹 / 停止并生成」。
+     * 通知栏「录制 / 停止并保存」。
      *
      * 录制会收下所有实际注入的触点（普通按键、WASD、准心、宏、连点、F 滑动等）
-     * 以及所有按下的物理键；停止后在后台渲染全屏映射回放视频。
+     * 以及所有按下的物理键；停止后把整条轨迹写进回放库，不再合成视频。
      */
     private fun toggleTrajectoryRecording() {
         if (TrajectoryRecorder.isRecording) {
@@ -324,7 +352,27 @@ class FloatingBubbleService : Service() {
             .firstOrNull { it.id == sm.activeProfileId.value }
             ?.name
             .orEmpty()
-        renderTrajectory(recording, snapshotTrajectoryLayout(), presetName)
+        val now = System.currentTimeMillis()
+        val entry = ReplayEntry(
+            id = now.toString(),
+            name = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(now)),
+            createdAt = now,
+            presetName = presetName,
+            recording = recording,
+            items = snapshotTrajectoryLayout(),
+        )
+        // 落盘在 IO 线程；完成后给一条可点开回放库的通知。
+        scope.launch(Dispatchers.IO) {
+            val meta = runCatching { replayStore.save(entry) }.getOrNull()
+            withContext(Dispatchers.Main) {
+                if (meta == null) {
+                    Toast.makeText(this@FloatingBubbleService, R.string.replay_save_failed, Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this@FloatingBubbleService, R.string.replay_saved, Toast.LENGTH_SHORT).show()
+                    showReplaySavedNotification(meta.name)
+                }
+            }
+        }
     }
 
     /**
@@ -404,106 +452,19 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    private fun renderTrajectory(
-        recording: TrajectoryRecording,
-        layout: List<TrajectoryItemSnapshot>,
-        presetName: String,
-    ) {
-        if (trajectoryRenderJob?.isActive == true) return
-        createTrajectoryChannel()
-        showTrajectoryProgress(0)
-        trajectoryRenderJob = scope.launch {
-            val tempDir = File(cacheDir, "trajectory")
-            if (!tempDir.exists() && !tempDir.mkdirs()) {
-                showTrajectoryResult(null, false, false)
-                return@launch
-            }
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-            val displayName = "trajectory-$stamp.mp4"
-            val temp = File(tempDir, displayName)
-            val ok = TrajectoryVideoRenderer.render(recording, layout, presetName, temp) { progress ->
-                showTrajectoryProgress(progress)
-            }
-            if (!ok) {
-                temp.delete()
-                showTrajectoryResult(null, false, false)
-                return@launch
-            }
-
-            // 优先写入系统媒体库 Movies/KeySync，相册和文件管理器都能直接看到；
-            // 媒体库不可用时退回应用自己的 external files 目录。
-            val galleryUri = exportToGallery(temp, displayName)
-            if (galleryUri != null) {
-                temp.delete()
-                showTrajectoryResult(galleryUri, true, true)
-            } else {
-                val fallbackDir = File(getExternalFilesDir(Environment.DIRECTORY_MOVIES), "KeySync")
-                val fallback = File(fallbackDir, displayName)
-                val copied = runCatching {
-                    fallbackDir.mkdirs()
-                    temp.copyTo(fallback, overwrite = true)
-                }.isSuccess
-                temp.delete()
-                if (!copied) {
-                    showTrajectoryResult(null, false, false)
-                    return@launch
-                }
-                val uri = runCatching {
-                    FileProvider.getUriForFile(this@FloatingBubbleService, "$packageName.updates", fallback)
-                }.getOrNull()
-                showTrajectoryResult(uri, uri != null, false)
-            }
-        }
-    }
-
-    /** 把渲染好的临时文件写入系统媒体库，返回可直接播放的 content:// Uri。 */
-    private fun exportToGallery(source: File, displayName: String): Uri? {
-        val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/KeySync")
-            put(MediaStore.Video.Media.IS_PENDING, 1)
-        }
-        val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        val uri = runCatching { contentResolver.insert(collection, values) }.getOrNull() ?: return null
-        return runCatching {
-            contentResolver.openOutputStream(uri)?.use { output ->
-                source.inputStream().use { input -> input.copyTo(output) }
-            } ?: error("openOutputStream returned null")
-            values.clear()
-            values.put(MediaStore.Video.Media.IS_PENDING, 0)
-            contentResolver.update(uri, values, null, null)
-            uri
-        }.getOrElse {
-            runCatching { contentResolver.delete(uri, null, null) }
-            null
-        }
-    }
-
-    private fun createTrajectoryChannel() {
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(TRAJECTORY_CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            TRAJECTORY_CHANNEL_ID,
-            getString(R.string.trajectory_channel_name),
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
-            description = getString(R.string.trajectory_channel_desc)
-            setShowBadge(false)
-        }
-        manager.createNotificationChannel(channel)
-    }
-
+    /** 录制保存完成后的通知：点一下直接打开回放库。 */
     @SuppressLint("MissingPermission")
-    private fun showTrajectoryProgress(progress: Int) {
+    private fun showReplaySavedNotification(name: String) {
         if (!canPostNotifications()) return
+        createTrajectoryChannel()
+        val pending = replayLibraryPendingIntent()
         val notification = NotificationCompat.Builder(this, TRAJECTORY_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(getString(R.string.trajectory_rendering))
-            .setContentText("$progress%")
-            .setProgress(100, progress.coerceIn(0, 100), false)
-            .setOngoing(true)
-            .setSilent(true)
+            .setContentTitle(getString(R.string.replay_saved_title))
+            .setContentText(getString(R.string.replay_saved_text, name))
+            .setContentIntent(pending)
+            .addAction(0, getString(R.string.replay_open_library), pending)
+            .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
@@ -512,45 +473,32 @@ class FloatingBubbleService : Service() {
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun showTrajectoryResult(uri: Uri?, ok: Boolean, inGallery: Boolean) {
-        if (!canPostNotifications()) return
-        val text = when {
-            !ok -> ""
-            inGallery -> getString(R.string.trajectory_saved_gallery)
-            else -> getString(R.string.trajectory_saved_app)
+    /** 打开回放库（MainActivity 里的独立页面）。 */
+    private fun replayLibraryPendingIntent(): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(MainActivity.EXTRA_OPEN_REPLAY, true)
         }
-        val builder = NotificationCompat.Builder(this, TRAJECTORY_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(
-                getString(if (ok) R.string.trajectory_done else R.string.trajectory_failed)
-            )
-            .setContentText(text)
-            .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-        if (uri != null) {
-            val view = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "video/mp4")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            val chooser = Intent.createChooser(view, getString(R.string.trajectory_open)).apply {
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            val pending = PendingIntent.getActivity(
-                this,
-                110,
-                chooser,
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            builder.setContentIntent(pending)
-            builder.addAction(0, getString(R.string.trajectory_open), pending)
+        return PendingIntent.getActivity(
+            this,
+            120,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    private fun createTrajectoryChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(TRAJECTORY_CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            TRAJECTORY_CHANNEL_ID,
+            getString(R.string.replay_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = getString(R.string.replay_channel_desc)
+            setShowBadge(false)
         }
-        runCatching {
-            NotificationManagerCompat.from(this)
-                .notify(TRAJECTORY_NOTIFICATION_ID, builder.build())
-        }
+        manager.createNotificationChannel(channel)
     }
 
     private fun canPostNotifications(): Boolean =
@@ -616,6 +564,35 @@ class FloatingBubbleService : Service() {
     }
 
     /**
+     * 回放状态 → 顶部小按钮 + 常驻通知。
+     *
+     * 主窗口在播放态是 NOT_TOUCHABLE，所以停止按钮只能放在独立的 overlay 小窗里。
+     */
+    private fun observeReplayState() {
+        scope.launch {
+            ReplayCoordinator.state.collect { st ->
+                when (st.phase) {
+                    ReplayCoordinator.Phase.IDLE -> replayPill.hide()
+                    ReplayCoordinator.Phase.COUNTDOWN -> replayPill.show(
+                        getString(
+                            R.string.replay_pill_countdown,
+                            ((st.countdownLeftMs + 999L) / 1000L).toInt(),
+                        )
+                    )
+                    ReplayCoordinator.Phase.PLAYING -> replayPill.show(
+                        getString(
+                            R.string.replay_pill_playing,
+                            formatClock(st.progressMs),
+                            formatClock(st.durationMs),
+                        )
+                    )
+                }
+                if (overlayInitialized) refreshOverlayNotification()
+            }
+        }
+    }
+
+    /**
      * 声明本窗口不遮挡下层触摸（`TOUCH_OCCLUSION_NONE`）。
      *
      * 实测（Redmi M098FE / Android 17）：全屏悬浮窗存在时，下层窗口收到的每个触摸
@@ -647,6 +624,14 @@ class FloatingBubbleService : Service() {
     }
 
     private fun init() {
+
+        // 回放复用正常映射的注入器；服务销毁时 detach，避免留下还在跑的任务。
+        ReplayCoordinator.attach(
+            injector = stateManager.get().replayInjector,
+            stateManager = stateManager.get(),
+            scope = scope,
+        )
+        observeReplayState()
 
         // 屏幕上只保留按键容器这一个窗口（气泡已删除，控制入口收进通知栏）。
         // FLAG_LAYOUT_NO_LIMITS let this window be laid out larger than, or
@@ -1240,7 +1225,8 @@ class FloatingBubbleService : Service() {
         _isRunning.value = false
         overlayInitialized = false
         trajectoryAutoStopJob?.cancel()
-        trajectoryRenderJob?.cancel()
+        ReplayCoordinator.detach()
+        replayPill.hide()
         if (TrajectoryRecorder.isRecording) TrajectoryRecorder.stop(0f, 0f)
         removeAllViews()
         stateManager.get().onDestroy()

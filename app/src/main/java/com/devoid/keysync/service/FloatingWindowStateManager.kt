@@ -103,6 +103,11 @@ class FloatingWindowStateManager @Inject constructor(
 
     private val shizukuSystemServerAPi = ShizukuSystemServerAPi(context)
     private val eventHandler: EventHandler by lazy { shizukuSystemServerAPi.getEventHandler() }
+
+    /** 回放专用：与正常映射共用同一个注入器，避免两套 EventManager 争抢触点。 */
+    val replayInjector: com.devoid.keysync.model.EventInjector
+        get() = shizukuSystemServerAPi.injector
+
     val windowManager: WindowManager by lazy { context.getSystemService(WindowManager::class.java) }
     private val displayMetrics = context.resources.displayMetrics
 
