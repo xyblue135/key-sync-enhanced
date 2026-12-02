@@ -259,8 +259,10 @@ fun ItemsContainer(
             val wasdGroup = containerItems.filterIsInstance<DraggableItem.WASDGroup>().firstOrNull()
             val ring = wasdRingGeometry
             if (wasdGroup != null && ring != null) {
-                // 回中圆用这个摇杆自己的配置（齿轮里的「回中区域」），不是全局默认值。
-                WasdRadiusRings(wasdGroup, ring, wasdSprintPreview, wasdGroup.centerJitterPx)
+                // 回中/出发圆用这个摇杆自己的配置（齿轮里的百分比 × 摇杆半径）。
+                val jitterPx = (wasdGroup.centerJitterPercent.coerceIn(0, 150) / 100f *
+                    ring.normalRy.coerceAtLeast(1f)).roundToInt()
+                WasdRadiusRings(wasdGroup, ring, wasdSprintPreview, jitterPx)
             }
         }
         // 鼠标双范围：手绘多边形优先；没画时仍用默认方形（以 ` 为中心）。
@@ -610,7 +612,7 @@ fun ItemsContainer(
                 wasdSprintPreview = null
             }) {
                 var centerJitter by remember(target.id) {
-                    mutableFloatStateOf(target.centerJitterPx.toFloat().coerceIn(0f, 400f))
+                    mutableFloatStateOf(target.centerJitterPercent.toFloat().coerceIn(0f, 150f))
                 }
                 var rangeScale by remember(target.id) {
                     mutableFloatStateOf(target.rangeScale.coerceIn(0.3f, 2f))
@@ -629,19 +631,20 @@ fun ItemsContainer(
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.size(12.dp))
-                    Text("回中区域（圆形）", style = MaterialTheme.typography.titleMedium)
+                    Text("回中与出发点范围", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "半径：${centerJitter.roundToInt()} px" +
-                            if (centerJitter <= 0f) "（严格回到中心）" else ""
+                        "半径：${centerJitter.roundToInt()}% 的摇杆半径" +
+                            if (centerJitter <= 0f) "（严格落在中心）" else ""
                     )
                     Slider(
-                        value = centerJitter.coerceIn(0f, 400f),
+                        value = centerJitter.coerceIn(0f, 150f),
                         onValueChange = { centerJitter = it },
-                        valueRange = 0f..400f,
+                        valueRange = 0f..150f,
                     )
                     Text(
-                        "疾跑松手后触点收回的位置在这个圆内**按面积均匀**取点，堆量后是一个" +
-                            "密度均匀的圆盘，不会聚在中心。0 = 严格回到中心。",
+                        "同一个圆同时管两件事：① 按下时触点的**出发点**在这个圆内均匀取点；" +
+                            "② 疾跑松手后触点**收回**的落点也在圆内均匀取点。" +
+                            "这样起按与收回都不会每次钉在同一个像素上。100% = 与摇杆半径一致，0 = 严格回中心。",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.size(12.dp))
@@ -679,7 +682,7 @@ fun ItemsContainer(
                             TextButton(onClick = {
                                 target.sprintForwardDistance = forward
                                 target.sprintSideDistance = side
-                                target.centerJitterPx = centerJitter.roundToInt().coerceIn(0, 400)
+                                target.centerJitterPercent = centerJitter.roundToInt().coerceIn(0, 150)
                                 target.rangeScale = rangeScale.coerceIn(0.3f, 2f)
                                 configuringWasd = null
                                 wasdSprintPreview = null

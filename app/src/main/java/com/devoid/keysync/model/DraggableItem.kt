@@ -61,10 +61,13 @@ data class VariableKey(
         var sprintForwardDistance: Float? = null,
         var sprintSideDistance: Float? = null,
         /**
-         * 疾跑松手后的「回中圆形区域」半径（px）。0 = 严格回到中心。
-         * 在这个圆内按面积均匀取点，堆量后是一个密度均匀的圆盘。
+         * 「回中与出发点」圆形区域半径，**占摇杆半径的百分比**（0–100+）。
+         *
+         * 按比例而不是绝对像素：不同设备/不同缩放下的摇杆大小差很多，写死 px 在
+         * 小摇杆上会超出边界、在大摇杆上又只覆盖中心一小块。100% = 与摇杆半径一致。
+         * 按下的起点和疾跑松手的收回点都在这同一个圆内均匀取点。
          */
-        var centerJitterPx: Int = 8,
+        var centerJitterPercent: Int = 15,
         /**
          * 摇杆范围倍数：触点相对中心推出的距离乘上它。
          * 1f = 与按键布局一致；>1 更靠外（更容易触发满速），<1 更靠内。
@@ -75,7 +78,7 @@ data class VariableKey(
         override fun copy(id: Int, position: Offset): DraggableItem =
             WASDGroup(
                 id, position, scale, sprintScale, center, w, a, s, d,
-                sprintForwardDistance, sprintSideDistance, centerJitterPx, rangeScale, anchorPosition,
+                sprintForwardDistance, sprintSideDistance, centerJitterPercent, rangeScale, anchorPosition,
             )
     }
 

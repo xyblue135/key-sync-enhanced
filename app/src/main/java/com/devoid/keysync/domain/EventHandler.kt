@@ -866,16 +866,20 @@ class EventHandler(
         val delta = target - center
         val radius = delta.getDistance()
         if (radius <= 1f) return center
-        val baseAngle = atan2(delta.y, delta.x)
-        // 沿目标方向 55%–75%，再叠加垂直方向的 8%–18% 侧移。
-        // 只靠角度抖动会让起点仍贴着轴线；侧移能让起按段本身是斜的，
-        // 大量按键叠加时不会在正上/正下/正左/正右描出十字亮线。
-        val along = radius * (0.55f + Random.nextFloat() * 0.20f)
-        val lateral = radius * (0.08f + Random.nextFloat() * 0.10f) *
-            if (Random.nextBoolean()) 1f else -1f
-        val dx = cos(baseAngle) * along - sin(baseAngle) * lateral
-        val dy = sin(baseAngle) * along + cos(baseAngle) * lateral
-        return center + Offset(dx, dy)
+        // 出发点与「回中」共用同一个圆：在圆内**按面积均匀**取点。
+        //
+        // 旧实现固定落在目标方向 55%–75% 半径处，也就是每次起按都贴在同一条轴线上，
+        // 轨迹回放里能看出一束从中心放射出去的直线——这比落点方差更容易被判为机器。
+        // 现在起点是圆内任意位置，再沿弧线推向目标点；位移方向仍然朝目标（见下）。
+        val jitter = wasdCenterJitterPx
+        if (jitter <= 0.5f) return center
+        val angle = Random.nextFloat() * 2f * PI.toFloat()
+        val distance = sqrt(Random.nextFloat()) * jitter
+        var offset = Offset(cos(angle) * distance, sin(angle) * distance)
+        // 起点必须在目标方向的半平面内，否则第一段位移方向是反的，游戏会先判定成反向推动。
+        val unit = delta / radius
+        if (offset.x * unit.x + offset.y * unit.y < 0f) offset = Offset(-offset.x, -offset.y)
+        return center + offset
     }
 
     /**
@@ -2356,8 +2360,13 @@ class EventHandler(
     /** Publish the joystick entries for [item] into [wasdMap]. */
     /** 发布 [item] 的摇杆数据到 [wasdMap]。 */
     private fun putWasdEntries(item: DraggableItem.WASDGroup) {
-        // 每个摇杆自己的回中区域与范围（在按钮设置里配置），覆盖全局默认。
-        wasdCenterJitterPx = item.centerJitterPx.coerceIn(0, 400).toFloat()
+        // 摇杆半径 = W（正上）到中心的距离。回中/出发圆按它的百分比换算成像素，
+        // 这样不同设备、不同缩放下的观感一致（100% 就正好等于摇杆半径）。
+        val joystickRadius = (item.w - item.center).getDistance()
+            .takeIf { it > 1f }
+            ?: (item.d - item.center).getDistance()
+        val percent = item.centerJitterPercent.coerceIn(0, 150)
+        wasdCenterJitterPx = joystickRadius * (percent / 100f)
         wasdRangeScale = item.rangeScale.coerceIn(0.3f, 2f)
         wasdMap[MASK_W] = KeyMap(position = item.w, center = item.center)
         wasdMap[MASK_A] = KeyMap(position = item.a, center = item.center)
