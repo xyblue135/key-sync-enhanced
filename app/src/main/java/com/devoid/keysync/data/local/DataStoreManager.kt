@@ -131,6 +131,12 @@ class DataStoreManager internal constructor(
         val HUMANIZATION_STRENGTH_SCALE = intPreferencesKey("humanization_strength_scale")
         /** WASD 方向晃动幅度 1–100（独立于整体强度）。 */
         val WASD_SWAY = intPreferencesKey("wasd_sway")
+        // 每方向偏移系数（百分比，0–200）。100 = 与全局「方向晃动」一致。
+        val WASD_SWAY_W = intPreferencesKey("wasd_sway_w")
+        val WASD_SWAY_A = intPreferencesKey("wasd_sway_a")
+        val WASD_SWAY_S = intPreferencesKey("wasd_sway_s")
+        val WASD_SWAY_D = intPreferencesKey("wasd_sway_d")
+        val WASD_SWAY_DIAGONAL = intPreferencesKey("wasd_sway_diagonal")
         /** 过渡段极小毛刺幅度，按 0.1px 存整数（默认 4 = 0.4px）。 */
         val WASD_TRANSIT_TREMOR = intPreferencesKey("wasd_transit_tremor_tenth_px")
         /** 到位驻留抖动幅度，按 0.1px 存整数（默认 8 = 0.8px）。 */

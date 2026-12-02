@@ -207,6 +207,11 @@ fun SettingsScreen(
     wasdJitterMinMs: Int = 200,
     wasdJitterMaxMs: Int = 300,
     wasdSway: Float = 50f,
+    wasdSwayW: Float = 0.45f,
+    wasdSwayA: Float = 1f,
+    wasdSwayS: Float = 1f,
+    wasdSwayD: Float = 1f,
+    wasdSwayDiagonal: Float = 1f,
     wasdTransition: Boolean = true,
     wasdTransitionMs: Int = 80,
     onSetWasdHumanization: (Boolean) -> Unit = {},
@@ -216,6 +221,7 @@ fun SettingsScreen(
     onSetWasdJitterRandomEnabled: (Boolean) -> Unit = {},
     onSetWasdJitterRange: (Int, Int) -> Unit = { _, _ -> },
     onSetWasdSway: (Float) -> Unit = {},
+    onSetWasdSwayScales: (Float, Float, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
     onSetWasdTransition: (Boolean) -> Unit = {},
     onSetWasdTransitionMs: (Int) -> Unit = {},
     wasdTransitTremor: Float = 0.4f,
@@ -651,6 +657,30 @@ fun SettingsScreen(
                         })
                     Text(
                         "跟随当前预设保存，切换预设会各自恢复；改动需点保存生效。",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "垂直灵敏度（相对水平）",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text("${(newConfig.aimVerticalScale * 100).roundToInt()} %")
+                    }
+                    Slider(
+                        value = newConfig.aimVerticalScale,
+                        valueRange = 0.05f..1f,
+                        steps = 18,
+                        onValueChange = {
+                            newConfig = newConfig.copy(aimVerticalScale = it)
+                        })
+                    Text(
+                        "只影响上下转视角，左右保持不变。默认 20%，即纵向行程只有横向的五分之一；" +
+                            "觉得「一抬鼠标就大范围转向」就继续调小。跟随预设保存。",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1116,6 +1146,51 @@ fun SettingsScreen(
                                 "按住时触点围绕当前方向的摆动范围：默认 50 约 ±0.3 倍摇杆半径，" +
                                     "拉满约 ±0.55。跑动觉得方向飘就调小。",
                                 style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "每个方向的偏移系数（相对上面的乱线幅度）",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                            Text(
+                                "W 默认只有 45%：它是最主要的移动方向，幅度稍大就会「推着不动」。",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            SwayScaleSlider(
+                                label = "W 前进",
+                                value = wasdSwayW,
+                                enabled = wasdHumanization,
+                                onChange = { onSetWasdSwayScales(it, wasdSwayA, wasdSwayS, wasdSwayD, wasdSwayDiagonal) },
+                            )
+                            SwayScaleSlider(
+                                label = "A 左移",
+                                value = wasdSwayA,
+                                enabled = wasdHumanization,
+                                onChange = { onSetWasdSwayScales(wasdSwayW, it, wasdSwayS, wasdSwayD, wasdSwayDiagonal) },
+                            )
+                            SwayScaleSlider(
+                                label = "S 后退",
+                                value = wasdSwayS,
+                                enabled = wasdHumanization,
+                                onChange = { onSetWasdSwayScales(wasdSwayW, wasdSwayA, it, wasdSwayD, wasdSwayDiagonal) },
+                            )
+                            SwayScaleSlider(
+                                label = "D 右移",
+                                value = wasdSwayD,
+                                enabled = wasdHumanization,
+                                onChange = { onSetWasdSwayScales(wasdSwayW, wasdSwayA, wasdSwayS, it, wasdSwayDiagonal) },
+                            )
+                            SwayScaleSlider(
+                                label = "斜向（WA / WD / SA / SD）",
+                                value = wasdSwayDiagonal,
+                                enabled = wasdHumanization,
+                                onChange = { onSetWasdSwayScales(wasdSwayW, wasdSwayA, wasdSwayS, wasdSwayD, it) },
+                            )
+                            Text(
+                                "晃动只持续按下后的前 1–3 秒，之后按住的触点会静止不动（真人推稳就不动了）。",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3086,3 +3161,28 @@ private fun KeyNameDialog(
 
 
 
+
+/** WASD 单方向偏移系数滑杆（0–200%，100% = 与全局乱线幅度一致）。 */
+@Composable
+private fun SwayScaleSlider(
+    label: String,
+    value: Float,
+    enabled: Boolean,
+    onChange: (Float) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Text("${(value.coerceIn(0f, 2f) * 100).roundToInt()} %")
+    }
+    Slider(
+        enabled = enabled,
+        value = value.coerceIn(0f, 2f),
+        valueRange = 0f..2f,
+        steps = 19,
+        onValueChange = onChange,
+    )
+}

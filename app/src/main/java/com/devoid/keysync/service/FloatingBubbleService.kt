@@ -158,6 +158,14 @@ class FloatingBubbleService : Service() {
         private const val ACTION_TOGGLE_EDIT = "com.mori.screenhelper.action.TOGGLE_EDIT"
         private const val ACTION_TOGGLE_KEYS = "com.mori.screenhelper.action.TOGGLE_KEYS"
         private const val ACTION_TOGGLE_PAUSE = "com.mori.screenhelper.action.TOGGLE_PAUSE"
+
+    /**
+     * 丢失焦点后的重试时刻（ms）。
+     *
+     * 用手指点一下游戏画面，输入焦点会从悬浮窗转给游戏窗口；不抢回来就会表现为
+     * 「触摸一次屏幕之后键鼠全部失效」。系统重新分配焦点有延迟，所以分几次重试。
+     */
+    private val FOCUS_RECOVERY_DELAYS_MS = longArrayOf(200L, 600L, 1500L)
         /** 关闭悬浮窗：与设置页「恢复默认」上方的「关闭悬浮窗」同一行为。 */
         private const val ACTION_CLOSE_OVERLAY = "com.mori.screenhelper.action.CLOSE_OVERLAY"
         private const val ACTION_TOGGLE_TRAJECTORY = "com.mori.screenhelper.action.TOGGLE_TRAJECTORY"
@@ -716,15 +724,21 @@ class FloatingBubbleService : Service() {
                     alpha = 1f
                 }
                 when {
-                    // 暂停映射：窗口完全不可触摸，触控与键盘穿透到当前应用，
-                    // 同时释放指针捕获——否则鼠标事件仍会被本窗口截走。
+                    // 暂停映射：窗口完全不可触摸、也不可聚焦，触控与键盘都穿透到当前应用。
+                    // 必须连 FLAG_NOT_FOCUSABLE 一起加：只加 NOT_TOUCHABLE 时窗口仍持有
+                    // 输入焦点，物理键盘的按键照样被本窗口吃掉——这就是「用键盘时手机
+                    // 剪切板（Ctrl+C/V）用不了」的原因，暂停期间要能正常打字/粘贴。
+                    // 同时释放指针捕获，否则鼠标事件仍会被本窗口截走。
                     paused -> {
                         itemsContainerLP.flags =
-                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         stateManager.get().windowManager.updateViewLayout(
                             containerView,
                             itemsContainerLP
                         )
+                        containerView?.clearFocus()
                         containerView?.releasePointerCapture()
                     }
                     expanded -> {
@@ -1138,12 +1152,36 @@ class FloatingBubbleService : Service() {
                 }
             }
         }
+        /**
+         * 焦点被抢走后主动抢回来。
+         *
+         * 用手指点一下游戏画面，输入焦点会从悬浮窗转到游戏窗口——之后 View 层的
+         * `setOnKeyListener` 收不到任何按键，表现就是「触摸一次屏幕，键鼠就失灵」。
+         * 编辑态/暂停态不做这件事（那时本来就该让出焦点）。
+         *
+         * 重试 3 次（200/600/1500ms）：系统在触摸后重新分配焦点有延迟，只抢一次往往
+         * 抢不过。窗口是 NOT_TOUCHABLE，抢焦点不会吞掉游戏需要的触摸。
+         */
+        fun scheduleFocusRecovery() {
+            FOCUS_RECOVERY_DELAYS_MS.forEach { delayMs ->
+                composeView.postDelayed({
+                    val sm = stateManager.get()
+                    if (!sm.isEditMode.value && !sm.mappingPaused.value &&
+                        composeView.isAttachedToWindow && !composeView.hasWindowFocus()
+                    ) {
+                        composeView.requestFocus()
+                        runCatching { composeView.requestPointerCapture() }
+                    }
+                }, delayMs)
+            }
+        }
         composeView.viewTreeObserver.addOnWindowFocusChangeListener { focused ->
             if (!focused) {
                 // Key/button UP may go to the notification shade or another window.
                 // End the gesture now; never replay stale held keys on focus recovery.
                 stateManager.get().clearActivePointers()
                 composeView.releasePointerCapture()
+                scheduleFocusRecovery()
             } else {
                 if (stateManager.get().isEditMode.value) {
                     // 从通知栏进编辑态时，通知栏收起的过程中可能抢走焦点。编辑态

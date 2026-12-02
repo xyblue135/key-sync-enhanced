@@ -103,6 +103,11 @@ class MainActivityViewModel @Inject constructor(
     val wasdJitterMinMs: StateFlow<Int> = stateManager.wasdJitterMinMs
     val wasdJitterMaxMs: StateFlow<Int> = stateManager.wasdJitterMaxMs
     val wasdSway: StateFlow<Float> = stateManager.wasdSway
+    val wasdSwayW: StateFlow<Float> = stateManager.wasdSwayW
+    val wasdSwayA: StateFlow<Float> = stateManager.wasdSwayA
+    val wasdSwayS: StateFlow<Float> = stateManager.wasdSwayS
+    val wasdSwayD: StateFlow<Float> = stateManager.wasdSwayD
+    val wasdSwayDiagonal: StateFlow<Float> = stateManager.wasdSwayDiagonal
     /** WASD 换向弧线过渡（全局）。 */
     val wasdTransition: StateFlow<Boolean> = stateManager.wasdTransition
     val wasdTransitionMs: StateFlow<Int> = stateManager.wasdTransitionMs
@@ -260,6 +265,9 @@ class MainActivityViewModel @Inject constructor(
     fun setWasdJitterRange(minMs: Int, maxMs: Int) =
         stateManager.setWasdJitterRange(minMs, maxMs)
     fun setWasdSway(value: Float) = stateManager.setWasdSway(value)
+
+    fun setWasdSwayScales(w: Float, a: Float, s: Float, d: Float, diagonal: Float) =
+        stateManager.setWasdSwayScales(w, a, s, d, diagonal)
     fun setWasdTransition(enabled: Boolean) = stateManager.setWasdTransition(enabled)
     fun setWasdTransitionMs(ms: Int) = stateManager.setWasdTransitionMs(ms)
     fun setWasdTransitTremor(value: Float) = stateManager.setWasdTransitTremor(value)

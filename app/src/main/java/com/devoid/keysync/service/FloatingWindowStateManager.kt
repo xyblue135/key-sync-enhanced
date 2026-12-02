@@ -107,6 +107,8 @@ class FloatingWindowStateManager @Inject constructor(
     private val displayMetrics = context.resources.displayMetrics
 
     val pointerSensitivity = MutableStateFlow(0.5f)
+    /** 纵向灵敏度系数（相对横向）。默认 0.2，即纵向只有横向的五分之一。 */
+    val aimVerticalScale = MutableStateFlow(0.2f)
     val overlayOpacity = MutableStateFlow(0.5f)
 
     /**
@@ -148,6 +150,18 @@ class FloatingWindowStateManager @Inject constructor(
 
     /** WASD 方向晃动幅度 1–100，独立于整体强度。 */
     val wasdSway = MutableStateFlow(50f)
+
+    /**
+     * 每个方向的偏移系数（0–2），与 [wasdSway] 相乘。
+     *
+     * 默认 W = 0.45：W 是主要移动方向，乱线幅度稍大就会「推着不动」；A/S/D 与
+     * 斜向默认 1.0（保持原手感）。
+     */
+    val wasdSwayW = MutableStateFlow(0.45f)
+    val wasdSwayA = MutableStateFlow(1f)
+    val wasdSwayS = MutableStateFlow(1f)
+    val wasdSwayD = MutableStateFlow(1f)
+    val wasdSwayDiagonal = MutableStateFlow(1f)
     /** 随机偏移间隔（ms），默认 1000（约每秒一次）。 */
     val humanizationInterval = MutableStateFlow(1000L)
 
@@ -500,6 +514,21 @@ class FloatingWindowStateManager @Inject constructor(
             wasdSway.value =
                 (dataStoreManager.getInt(DataStoreManager.WASD_SWAY).first() ?: 50)
                     .coerceIn(1, 100).toFloat()
+            wasdSwayW.value =
+                (dataStoreManager.getInt(DataStoreManager.WASD_SWAY_W).first() ?: 45)
+                    .coerceIn(0, 200) / 100f
+            wasdSwayA.value =
+                (dataStoreManager.getInt(DataStoreManager.WASD_SWAY_A).first() ?: 100)
+                    .coerceIn(0, 200) / 100f
+            wasdSwayS.value =
+                (dataStoreManager.getInt(DataStoreManager.WASD_SWAY_S).first() ?: 100)
+                    .coerceIn(0, 200) / 100f
+            wasdSwayD.value =
+                (dataStoreManager.getInt(DataStoreManager.WASD_SWAY_D).first() ?: 100)
+                    .coerceIn(0, 200) / 100f
+            wasdSwayDiagonal.value =
+                (dataStoreManager.getInt(DataStoreManager.WASD_SWAY_DIAGONAL).first() ?: 100)
+                    .coerceIn(0, 200) / 100f
             wasdTransitTremor.value =
                 (dataStoreManager.getInt(DataStoreManager.WASD_TRANSIT_TREMOR).first() ?: 4)
                     .coerceIn(0, 20) / 10f
@@ -988,6 +1017,7 @@ class FloatingWindowStateManager @Inject constructor(
         normalTouchMode.value = active.appConfig.normalBtnTouchMode
         // 灵敏度随预设切换。
         pointerSensitivity.value = active.appConfig.pointerSensitivity
+        aimVerticalScale.value = active.appConfig.aimVerticalScale
         android.util.Log.i("KeySyncLayout", "apply id=${id} origin=${overlayOrigin?.let { it.x to it.y }} screen=${currentW}x$currentH items=${items.size}")
         overlayOrigin?.let { origin ->
             items.forEach { item ->
@@ -2523,6 +2553,7 @@ class FloatingWindowStateManager @Inject constructor(
         cancelableTouchMode.value = newConfig.cancellableTouchMode
         normalTouchMode.value = newConfig.normalBtnTouchMode
         pointerSensitivity.value = newConfig.pointerSensitivity
+        aimVerticalScale.value = newConfig.aimVerticalScale
         persistActiveProfile()
     }
 
@@ -2624,6 +2655,13 @@ class FloatingWindowStateManager @Inject constructor(
         eventHandler.wasdHoldTremorPx = wasdHoldTremor.value
         eventHandler.wasdHoldSettleMs = wasdHoldSettleMs.value
         eventHandler.wasdCenterJitterPx = wasdCenterJitterPx.value.toFloat()
+        eventHandler.setWasdSwayScales(
+            wasdSwayW.value,
+            wasdSwayA.value,
+            wasdSwayS.value,
+            wasdSwayD.value,
+            wasdSwayDiagonal.value,
+        )
         eventHandler.recenterMinIntervalMs = aimRecenterIntervalMs.value.toLong()
         eventHandler.fireFreeAimEnabled = fireFreeAim.value
     }
@@ -2702,6 +2740,26 @@ class FloatingWindowStateManager @Inject constructor(
         wasdSway.value = clamped
         syncHumanization()
         scope.launch { dataStoreManager.save(DataStoreManager.WASD_SWAY, clamped.roundToInt()) }
+    }
+
+    /** 每方向偏移系数（0–2）：只影响该方向的乱线幅度。 */
+    fun setWasdSwayScales(w: Float, a: Float, s: Float, d: Float, diagonal: Float) {
+        wasdSwayW.value = w.coerceIn(0f, 2f)
+        wasdSwayA.value = a.coerceIn(0f, 2f)
+        wasdSwayS.value = s.coerceIn(0f, 2f)
+        wasdSwayD.value = d.coerceIn(0f, 2f)
+        wasdSwayDiagonal.value = diagonal.coerceIn(0f, 2f)
+        syncHumanization()
+        scope.launch {
+            dataStoreManager.save(DataStoreManager.WASD_SWAY_W, (wasdSwayW.value * 100).roundToInt())
+            dataStoreManager.save(DataStoreManager.WASD_SWAY_A, (wasdSwayA.value * 100).roundToInt())
+            dataStoreManager.save(DataStoreManager.WASD_SWAY_S, (wasdSwayS.value * 100).roundToInt())
+            dataStoreManager.save(DataStoreManager.WASD_SWAY_D, (wasdSwayD.value * 100).roundToInt())
+            dataStoreManager.save(
+                DataStoreManager.WASD_SWAY_DIAGONAL,
+                (wasdSwayDiagonal.value * 100).roundToInt(),
+            )
+        }
     }
 
     /** 随机偏移间隔（ms）：默认 1000，约每秒扰动一次。 */
@@ -3281,7 +3339,11 @@ class FloatingWindowStateManager @Inject constructor(
                         dy.coerceIn(-maxDelta, maxDelta)
                     )
                     // 射击模式：灵敏度作用在瞄准转视角上。
-                    return eventHandler.handlePointerMove(clamped * sensitivity)
+                    // 水平与垂直分开：手游纵向行程短，同一个倍数会把「往上抬一下」
+                    // 放大成大幅甩镜，因此纵向默认只保留五分之一（可调）。
+                    val vertical = sensitivity * aimVerticalScale.value.coerceIn(0.02f, 1f)
+                    val scaled = Offset(clamped.x * sensitivity, clamped.y * vertical)
+                    return eventHandler.handlePointerMove(scaled)
                 }
                 // 非射击模式：鼠标指针 1:1 跟手移动（不乘灵敏度）。
                 val position = _mousePointerOffset.value + rawOffset

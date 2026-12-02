@@ -215,6 +215,11 @@ class MainActivity : ComponentActivity() {
                         val wasdJitterMinMs by viewModel.wasdJitterMinMs.collectAsStateWithLifecycle()
                         val wasdJitterMaxMs by viewModel.wasdJitterMaxMs.collectAsStateWithLifecycle()
                         val wasdSway by viewModel.wasdSway.collectAsStateWithLifecycle()
+                        val wasdSwayW by viewModel.wasdSwayW.collectAsStateWithLifecycle()
+                        val wasdSwayA by viewModel.wasdSwayA.collectAsStateWithLifecycle()
+                        val wasdSwayS by viewModel.wasdSwayS.collectAsStateWithLifecycle()
+                        val wasdSwayD by viewModel.wasdSwayD.collectAsStateWithLifecycle()
+                        val wasdSwayDiagonal by viewModel.wasdSwayDiagonal.collectAsStateWithLifecycle()
                         val wasdTransition by viewModel.wasdTransition.collectAsStateWithLifecycle()
                         val wasdTransitionMs by viewModel.wasdTransitionMs.collectAsStateWithLifecycle()
                         val wasdTransitTremor by viewModel.wasdTransitTremor.collectAsStateWithLifecycle()
@@ -283,6 +288,11 @@ class MainActivity : ComponentActivity() {
                             wasdJitterMinMs = wasdJitterMinMs,
                             wasdJitterMaxMs = wasdJitterMaxMs,
                             wasdSway = wasdSway,
+                            wasdSwayW = wasdSwayW,
+                            wasdSwayA = wasdSwayA,
+                            wasdSwayS = wasdSwayS,
+                            wasdSwayD = wasdSwayD,
+                            wasdSwayDiagonal = wasdSwayDiagonal,
                             onSetWasdHumanization = viewModel::setWasdHumanization,
                             onSetKeyHumanization = viewModel::setKeyHumanization,
                             onSetHumanizationStrength = viewModel::setHumanizationStrength,
@@ -290,6 +300,7 @@ class MainActivity : ComponentActivity() {
                             onSetWasdJitterRandomEnabled = viewModel::setWasdJitterRandomEnabled,
                             onSetWasdJitterRange = viewModel::setWasdJitterRange,
                             onSetWasdSway = viewModel::setWasdSway,
+                            onSetWasdSwayScales = viewModel::setWasdSwayScales,
                             wasdTransition = wasdTransition,
                             wasdTransitionMs = wasdTransitionMs,
                             onSetWasdTransition = viewModel::setWasdTransition,

@@ -38,6 +38,7 @@ import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -370,6 +371,95 @@ class EventHandler(
 
     private val swayFactor: Float
         get() = if (!humanizationAllowed) 0f else (wasdSwayStrength / 100f).coerceIn(0f, 1f)
+
+    /* ---------- WASD 每方向偏移系数 ---------- */
+
+    /**
+     * 每个方向（以及斜向）的偏移系数，与全局「方向晃动」滑杆相乘。
+     *
+     * 八个方向共用一个强度时，W 最吃亏：它是最主要的移动方向，乱线幅度稍大就表现为
+     * 「推着不动 / 起步一顿」；而 A/D 的横向偏移对移动距离不敏感，可以保留大一些。
+     * 因此 W 默认只有 45%，A/S/D 与斜向默认 100%。0 = 该方向完全不偏。
+     */
+    @Volatile
+    var wasdSwayW = DEFAULT_SWAY_SCALE_W
+
+    @Volatile
+    var wasdSwayA = 1f
+
+    @Volatile
+    var wasdSwayS = 1f
+
+    @Volatile
+    var wasdSwayD = 1f
+
+    @Volatile
+    var wasdSwayDiagonal = 1f
+
+    fun setWasdSwayScales(w: Float, a: Float, s: Float, d: Float, diagonal: Float) {
+        wasdSwayW = w.coerceIn(0f, 2f)
+        wasdSwayA = a.coerceIn(0f, 2f)
+        wasdSwayS = s.coerceIn(0f, 2f)
+        wasdSwayD = d.coerceIn(0f, 2f)
+        wasdSwayDiagonal = diagonal.coerceIn(0f, 2f)
+    }
+
+    /** 本次按下的时刻，用来让晃动随按住时长衰减到停止。 */
+    @Volatile
+    private var wasdSwayStartedAt = 0L
+
+    private fun noteWasdSwayAnchor() {
+        wasdSwayStartedAt = SystemClock.uptimeMillis()
+    }
+
+    /**
+     * 晃动随按住时长指数衰减。
+     *
+     * 真人拇指推住摇杆后，前一两秒有比较明显的角度/幅度游走，指腹压稳之后就不动了。
+     * 旧实现是无限匀速循环：按住十秒还在画同样的乱线，既是一条行为特征，也确实
+     * 影响移动——乱线会把推动方向整体带偏，W 尤其明显。
+     *
+     * 换向或重新按下时重置计时，所以连续操作时每一段都是「先动后静」。
+     */
+    private fun swayEnvelope(): Float {
+        val startedAt = wasdSwayStartedAt
+        if (startedAt <= 0L) return 0f
+        val elapsed = SystemClock.uptimeMillis() - startedAt
+        if (elapsed <= 0L) return 1f
+        if (elapsed >= SWAY_DECAY_CUT_MS) return 0f
+        return exp(-elapsed / SWAY_DECAY_TAU_MS)
+    }
+
+    /** 当前方向、当前时刻的实际晃动强度（0..1）。 */
+    private fun swayFor(mask: Int): Float {
+        val base = swayFactor
+        if (base <= 0.001f) return 0f
+        return (base * wasdSwayScaleFor(mask) * swayEnvelope()).coerceIn(0f, 1f)
+    }
+
+    /** 该方向组合的偏移系数；对向同按（W+S / A+D）取两者较大的那个。 */
+    private fun wasdSwayScaleFor(mask: Int): Float {
+        val directions = mask and 0xF
+        return when (directions) {
+            0 -> 1f
+            MASK_W -> wasdSwayW
+            MASK_A -> wasdSwayA
+            MASK_S -> wasdSwayS
+            MASK_D -> wasdSwayD
+            MASK_W or MASK_A,
+            MASK_W or MASK_D,
+            MASK_S or MASK_A,
+            MASK_S or MASK_D,
+            -> wasdSwayDiagonal
+
+            else -> maxOf(
+                if (directions and MASK_W != 0) wasdSwayW else 0f,
+                if (directions and MASK_A != 0) wasdSwayA else 0f,
+                if (directions and MASK_S != 0) wasdSwayS else 0f,
+                if (directions and MASK_D != 0) wasdSwayD else 0f,
+            )
+        }
+    }
 
     /**
      * 抖动间隔（ms）。以前固定 100–220ms，几乎每帧都在动，实际用起来会干扰瞄准；
@@ -715,7 +805,7 @@ class EventHandler(
                     joystickMotion.jitter(
                         pointerId,
                         mask,
-                        point + tremorOffset(center, point, wasdTransitTremorPx),
+                        point + tremorOffset(center, point, swayFor(mask), wasdTransitTremorPx),
                     )
                 }
             }
@@ -821,7 +911,7 @@ class EventHandler(
                     pointerId,
                     mask,
                     bezierPoint(start, control, center, eased) +
-                        tremorOffset(center, start, 0.6f * (1f - eased))
+                        tremorOffset(center, start, swayFor(mask), 0.6f * (1f - eased))
                 )
             }
             if (isActive) joystickMotion.update(pointerId, 0, Offset.Zero, Offset.Zero)
@@ -855,9 +945,8 @@ class EventHandler(
      * 给离散的 8 向方向点加上一次性角度/半径偏置，让每次按下的方向不再精确落在
      * 0°/45°/90°，消除「永远正北/正东北」这种机械特征。
      */
-    private fun biasedDirection(center: Offset, point: Offset): Offset {
+    private fun biasedDirection(center: Offset, point: Offset, sway: Float = swayFactor): Offset {
         // 与 jitterTarget 共用「WASD 方向晃动」参数，保证调小后方向点也一起收敛。
-        val sway = swayFactor
         if (sway <= 0.001f) return point
         val delta = point - center
         if (delta.getDistance() <= 0.5f) return point
@@ -879,8 +968,12 @@ class EventHandler(
      * 真人拇指在推杆时会有 1%–3% 半径的快速抖动，偶尔还带一次更大的抽动；
      * 这里按每次采样独立随机方向，形成锯齿状毛刺，但角度偏差仍远小于 8 向判定的 22.5°。
      */
-    private fun tremorOffset(center: Offset, point: Offset, fraction: Float = 1f): Offset {
-        val sway = swayFactor
+    private fun tremorOffset(
+        center: Offset,
+        point: Offset,
+        sway: Float = swayFactor,
+        fraction: Float = 1f,
+    ): Offset {
         if (sway <= 0.001f) return Offset.Zero
         val delta = point - center
         val length = delta.getDistance()
@@ -920,10 +1013,13 @@ class EventHandler(
             delay(wasdHoldSettleMs.coerceIn(0, 800).toLong())
             var path: List<Offset> = emptyList()
             var pathCenter: Offset? = null
+            // 建路径时用的强度，用来按衰减比例把整条路径朝意图点收缩。
+            var pathSway = 0f
             var index = 0
             while (isActive && wasdHumanization) {
                 if (!wasdHumanization) break
-                // 简易模式 / 强度归零时没有可播的路径，降频空转，避免 60Hz 白跑。
+                // 简易模式 / 强度归零 / 按住够久已经衰减到停止时，没有可播的路径，
+                // 降频空转，避免 60Hz 白跑。
                 if (swayFactor <= 0.001f) {
                     delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
                     continue
@@ -933,8 +1029,18 @@ class EventHandler(
                 if (wasdTransitionJob?.isActive == true) continue
                 // 只拖 current 触点，绝不 reanchor（见 JoystickMotion.jitter）。
                 val center = map.center ?: return@launch
+                // 当前时刻的强度：按住越久越小，换向后重新变大。
+                val sway = swayFor(mask)
+                if (sway <= SWAY_DEAD_THRESHOLD) {
+                    // 已经静止：不再推点，只等下一条路径/下一次换向。
+                    delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
+                    path = emptyList()
+                    pathCenter = null
+                    continue
+                }
                 if (path.isEmpty() || pathCenter != center) {
-                    path = buildScribblePath(center, baseTarget)
+                    pathSway = sway
+                    path = buildScribblePath(center, baseTarget, sway)
                     pathCenter = center
                     // 从离当前触点最近的路径点开始，避免到位后第一帧瞬移。
                     index = nearestPathIndex(path, joystickMotion.target)
@@ -945,15 +1051,19 @@ class EventHandler(
                 }
                 if (index >= path.size) {
                     // 一条路径播完：换一条新的随机路径，并接回当前触点位置。
-                    path = buildScribblePath(center, baseTarget)
+                    pathSway = sway
+                    path = buildScribblePath(center, baseTarget, sway)
                     index = nearestPathIndex(path, joystickMotion.target)
                 }
-                val point = path[index]
+                // 晃动衰减时把整条路径朝意图点收缩：幅度按 sway / pathSway 等比缩小，
+                // 于是「按住一会儿就不动了」是连续的收拢，而不是某一刻突然停住。
+                val shrink = if (pathSway > 0.001f) (sway / pathSway).coerceIn(0f, 1f) else 0f
+                val point = baseTarget + (path[index] - baseTarget) * shrink
                 // 在样条路径上再叠一层高频毛刺（「到位驻留抖动」滑杆），让线更碎。
                 joystickMotion.jitter(
                     pointerId,
                     mask,
-                    point + tremorOffset(center, point, wasdHoldTremorPx),
+                    point + tremorOffset(center, point, sway, wasdHoldTremorPx * shrink),
                 )
                 index++
             }
@@ -980,10 +1090,9 @@ class EventHandler(
      * 幅度随「WASD 方向晃动」滑杆缩放：默认 50 时约 ±0.30R，拉满约 ±0.55R。
      * 意图点距离中心太近（起按点）时不生成，避免整条路径被死区裁成一团。
      */
-    private fun buildScribblePath(center: Offset, intent: Offset): List<Offset> {
+    private fun buildScribblePath(center: Offset, intent: Offset, sway: Float = swayFactor): List<Offset> {
         val radius = (intent - center).getDistance()
         if (radius < 8f) return emptyList()
-        val sway = swayFactor
         if (sway <= 0.001f) return emptyList()
         val amplitude = radius * (0.05f + 0.50f * sway)
         return WasdScribblePath.generate(
@@ -1459,6 +1568,8 @@ class EventHandler(
             swayPhaseTarget = 0f
             swayRadius = 1f
             swayRadiusTarget = 1f
+            // 换向/重新按下：把晃动衰减计时归零，这一段重新「先动后静」。
+            noteWasdSwayAnchor()
         }
         val nominal = entry.center!!.let { center ->
             val delta = (entry.position - center) * (pressVariation * pressLandingScale)
@@ -1468,7 +1579,7 @@ class EventHandler(
         }
         val target = if (wasdHumanization) {
             // 每次换向时由 biasedDirection 重新采样偏置；再叠加低频微抖。
-            jitterTarget(entry.center!!, biasedDirection(entry.center!!, nominal))
+            jitterTarget(entry.center!!, biasedDirection(entry.center!!, nominal, swayFor(effectiveMask)))
         } else nominal
         val directionChanged = joystickMotion.activeMask != effectiveMask
         // 过渡期间同一方向的按键重复（长按 W/D 的系统 repeat）不能把触点提前拉到终点，
@@ -2552,5 +2663,17 @@ class EventHandler(
          * 同时即便目标是很小的 UI 元素也不会点空。
          */
         const val SCRIPTED_LANDING_MAX_RADIUS_PX = 6f
+
+        /** W 方向的默认偏移系数：同样强度下 W 的乱线幅度只有其他方向的 45%。 */
+        const val DEFAULT_SWAY_SCALE_W = 0.45f
+
+        /** 晃动衰减的时间常数（ms）：约 1.2 秒衰减到 37%，3 秒后基本不可见。 */
+        const val SWAY_DECAY_TAU_MS = 1200f
+
+        /** 超过这个时长直接视为静止，抖动循环转入低频空转。 */
+        const val SWAY_DECAY_CUT_MS = 4200L
+
+        /** 低于这个强度就不再推点：继续推只会把推动方向带偏。 */
+        const val SWAY_DEAD_THRESHOLD = 0.004f
     }
 }
