@@ -577,6 +577,10 @@ class EventHandler(
     @Volatile
     var wasdStartBiasPx = 0f
 
+    /** 疾跑回中后是否再补一次轻点（解除某些游戏的奔跑状态）。 */
+    @Volatile
+    var wasdReleaseTap = true
+
     /** 本次按压段的方向偏移（弧度），换向时重新采样一次，按住期间稳定。 */
     private var pressAngleJitter = 0f
 
@@ -1071,6 +1075,14 @@ class EventHandler(
                 )
             }
             if (isActive) joystickMotion.update(pointerId, 0, Offset.Zero, Offset.Zero)
+            // 回中之后再补一次轻点：有些游戏在摇杆回到中心后仍判定为奔跑（摇杆状态
+            // 没有被重置），需要一次独立的触摸来解除。落点仍在这个回中圆内随机，
+            // 用独立的触点号段，不会和刚释放的摇杆触点冲突。
+            if (isActive && wasdReleaseTap && wasdCenterJitterPx > 0.5f) {
+                delay(RELEASE_TAP_DELAY_MIN_MS +
+                    Random.nextLong(0L, RELEASE_TAP_DELAY_RANGE_MS + 1))
+                if (isActive) tapExtraPoint(jitteredWasdCenter(lastWasdCenter))
+            }
         }
     }
 
@@ -1315,16 +1327,32 @@ class EventHandler(
      * 矩形内随机，再按锚点抽动会把触点拽回角落，破坏滑动语义。
      * 只发 MOVE，绝不重新 DOWN —— 重新按下会打断连发/开火状态。
      */
+    /**
+     * 持键期间的触点微抖（HOLD / MIXED）。
+     *
+     * **必须是围绕当前落点的小步游走**，不能每次重新在按钮里撒一个点：
+     * `transFormGesture` 是绝对定位，一次大跳会在轨迹上直接画出一条跨按钮的直线
+     * （5.5.3 把落点范围放大到整个按钮之后，这条线变得非常显眼，表现为「按住时
+     * 偶尔闪一道直线」）。真人按住不动时手指只在 2–4px 内漂。
+     */
     private fun startKeyJitter(pointerId: Int, map: KeyMap) {
         stopKeyJitter(pointerId)
         if (!keyHumanization || strengthFactor <= 0.001f) return
         if (map.end != map.position) return
         val anchor = map.position
+        val drift = KEY_HOLD_DRIFT_BASE_PX + KEY_HOLD_DRIFT_RANGE_PX * strengthFactor
         keyJitterJobs[pointerId] = humanizeScope.launch {
+            var offset = Offset.Zero
             while (isActive) {
                 delay(nextJitterDelay())
                 if (!keyHumanization || strengthFactor <= 0.001f) break
-                eventInjector.transFormGesture(pointerId, anchor + jitterOffset(map))
+                val step = 0.4f + Random.nextFloat() * 1.1f
+                val angle = Random.nextFloat() * (2f * PI.toFloat())
+                offset = Offset(
+                    (offset.x + cos(angle) * step).coerceIn(-drift, drift),
+                    (offset.y + sin(angle) * step).coerceIn(-drift, drift),
+                )
+                eventInjector.transFormGesture(pointerId, anchor + offset)
             }
         }
     }
@@ -1348,10 +1376,14 @@ class EventHandler(
 
     /** TAP 按下与抬起之间补一帧小幅位移：真实手指不会在两次采样之间完全静止。 */
     private fun tapWiggle(pointerId: Int, map: KeyMap) {
-        val j = jitterOffset(map)
-        if (j == Offset.Zero) return
-        // TAP 只有一帧，幅度取一半，避免把点击拖出按钮。
-        eventInjector.transFormGesture(pointerId, map.position + j * 0.5f)
+        // 只挪 1–2px：这里如果复用整按钮范围的采样，会在按下点与抬起点之间
+        // 画出一条明显的短线（TAP 只有一帧，看起来就是一道闪线）。
+        val step = 1f + Random.nextFloat()
+        val angle = Random.nextFloat() * (2f * PI.toFloat())
+        eventInjector.transFormGesture(
+            pointerId,
+            map.position + Offset(cos(angle) * step, sin(angle) * step),
+        )
     }
 
     /** 普通按键的触点位置加随机抖动（仅当「其他按键拟人化」开启时）。 */
@@ -1885,7 +1917,7 @@ class EventHandler(
                     if (wheelActive) return
                     wheelActive = true
                     wheelPointerId = pointerId
-                    wheelRadius = (wheelRadii[keyCode] ?: 50f).coerceIn(10f, 500f)
+                    wheelRadius = (wheelRadii[keyCode] ?: 50f).coerceIn(10f, 1500f)
                     // 旋转中心默认就是按钮中心；可在按钮设置里加偏移，让圆心与按钮分离。
                     wheelCenter = it.position + (wheelCenterOffsets[keyCode] ?: Offset.Zero)
                     wheelOffset = Offset.Zero
@@ -2573,6 +2605,7 @@ class EventHandler(
         if (joystickRadius > 1f) wasdCenterJitterPx = joystickRadius * (percent / 100f)
         wasdRangeScale = item.rangeScale.coerceIn(0.3f, 2f)
         wasdAngleJitterDeg = item.angleJitterDeg.coerceIn(0f, 20f)
+        wasdReleaseTap = item.releaseTap
         if (joystickRadius > 1f) {
             wasdStartBiasPx = joystickRadius * (item.startBiasPercent.coerceIn(0, 120) / 100f)
         }
@@ -2947,5 +2980,18 @@ class EventHandler(
 
         /** bowRatio 低于它就算「近直线」，用端点圆化路径。 */
         const val NEAR_LINE_BOW_LIMIT = 0.09f
+
+        /**
+         * 持键微抖的漂移半径 = 基数 + 区间 × 强度。
+         *
+         * 含义是「按住时手指在这个半径内缓慢游走」，与按钮大小无关——
+         * 落点的随机散布已经由按下那一次完成，按住期间不应该再在按钮里乱跳。
+         */
+        const val KEY_HOLD_DRIFT_BASE_PX = 1.5f
+        const val KEY_HOLD_DRIFT_RANGE_PX = 2.5f
+
+        /** 回中之后补点前的空档：60–140ms，读起来是一次独立触摸。 */
+        const val RELEASE_TAP_DELAY_MIN_MS = 60L
+        const val RELEASE_TAP_DELAY_RANGE_MS = 80L
     }
 }

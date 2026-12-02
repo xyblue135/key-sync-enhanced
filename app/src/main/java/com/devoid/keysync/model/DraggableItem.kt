@@ -85,6 +85,13 @@ data class VariableKey(
          */
         var startBiasPercent: Int = 30,
         /**
+         * 疾跑松手回中之后，再在回中圆内补一次轻点。
+         *
+         * 有些游戏在摇杆回到中心后仍判定为奔跑（摇杆状态没被重置），需要一次
+         * 独立的点击/触摸来解除。默认开启。
+         */
+        var releaseTap: Boolean = true,
+        /**
          * 摇杆范围倍数：触点相对中心推出的距离乘上它。
          * 1f = 与按键布局一致；>1 更靠外（更容易触发满速），<1 更靠内。
          */
@@ -94,7 +101,7 @@ data class VariableKey(
         override fun copy(id: Int, position: Offset): DraggableItem =
             WASDGroup(
                 id, position, scale, sprintScale, center, w, a, s, d,
-                sprintForwardDistance, sprintSideDistance, centerJitterPercent, angleJitterDeg, startBiasPercent, rangeScale, anchorPosition,
+                sprintForwardDistance, sprintSideDistance, centerJitterPercent, angleJitterDeg, startBiasPercent, releaseTap, rangeScale, anchorPosition,
             )
     }
 

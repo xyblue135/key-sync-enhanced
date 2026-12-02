@@ -54,6 +54,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.key
@@ -623,6 +624,7 @@ fun ItemsContainer(
                 var startBias by remember(target.id) {
                     mutableFloatStateOf(target.startBiasPercent.toFloat().coerceIn(0f, 100f))
                 }
+                var releaseTap by remember(target.id) { mutableStateOf(target.releaseTap) }
                 Column(Modifier.padding(24.dp).widthIn(min = 240.dp)) {
                     Text("方向随机偏移", style = MaterialTheme.typography.titleMedium)
                     Text("±${String.format("%.1f", angleJitter)}°（每次换向重新采样）")
@@ -651,6 +653,21 @@ fun ItemsContainer(
                             "0 = 只在中心圆内随机；建议 25–40%。",
                         style = MaterialTheme.typography.bodySmall
                     )
+                    Spacer(Modifier.size(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("回中后补一次点触", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "疾跑松手回中后，再在回中圆内轻点一下。有些游戏摇杆回到中心后" +
+                                    "仍判定为奔跑，需要一次独立触摸来解除。",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Switch(
+                            checked = releaseTap,
+                            onCheckedChange = { releaseTap = it }
+                        )
+                    }
                     Spacer(Modifier.size(12.dp))
                     Text("WASD 摇杆范围", style = MaterialTheme.typography.titleMedium)
                     Text("范围倍数：${String.format("%.2f", rangeScale)}×（1.00 = 与按键布局一致）")
@@ -719,6 +736,7 @@ fun ItemsContainer(
                                 target.centerJitterPercent = centerJitter.roundToInt().coerceIn(0, 150)
                                 target.angleJitterDeg = angleJitter.coerceIn(0f, 20f)
                                 target.startBiasPercent = startBias.roundToInt().coerceIn(0, 100)
+                                target.releaseTap = releaseTap
                                 target.rangeScale = rangeScale.coerceIn(0.3f, 2f)
                                 configuringWasd = null
                                 wasdSprintPreview = null
@@ -1351,8 +1369,12 @@ fun KeyCaptureDialog(    currentWheelRadius: Float = 50f,
     conflictKeys: Set<Int> = emptySet()
 ) {
     var captured by remember { mutableStateOf<Int?>(null) }
-    var selectedMode by remember { mutableStateOf(currentTouchMode) }
-    var radius by remember { mutableFloatStateOf(currentWheelRadius.coerceIn(10f, 500f)) }
+    // 「跟随全局设置」已移除：默认就是单点（TAP），每个按键直接存自己的模式，
+    // 免得出现「改了全局却没生效」这类困惑。
+    var selectedMode by remember {
+        mutableStateOf(currentTouchMode ?: TouchMode.TAP)
+    }
+    var radius by remember { mutableFloatStateOf(currentWheelRadius.coerceIn(10f, 1500f)) }
     var wheelOffsetX by remember { mutableFloatStateOf(currentWheelCenterOffset.x) }
     var wheelOffsetY by remember { mutableFloatStateOf(currentWheelCenterOffset.y) }
     var sizeDp by remember { mutableFloatStateOf(currentSizeDp.coerceIn(10f, 550f)) }
@@ -1493,7 +1515,7 @@ fun KeyCaptureDialog(    currentWheelRadius: Float = 50f,
 
             if (selectedMode == TouchMode.WHEEL) {
                 Text("鼠标轮盘半径：${radius.roundToInt()} px")
-                Slider(value = radius, onValueChange = { radius = it }, valueRange = 10f..500f)
+                Slider(value = radius, onValueChange = { radius = it }, valueRange = 10f..1500f)
                 Text("旋转中心偏移：X ${wheelOffsetX.roundToInt()} / Y ${wheelOffsetY.roundToInt()} px")
                 Slider(
                     value = wheelOffsetX,
@@ -1533,26 +1555,6 @@ fun KeyCaptureDialog(    currentWheelRadius: Float = 50f,
                         color = touchModeColor(mode)
                     )
                 }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { selectedMode = null },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(
-                    selected = selectedMode == null,
-                    onClick = { selectedMode = null },
-                    colors = RadioButtonDefaults.colors(
-                        selectedColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                )
-                Text(
-                    text = stringResource(R.string.key_touch_mode_global),
-                    modifier = Modifier.padding(start = 4.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
