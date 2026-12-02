@@ -259,7 +259,7 @@ class FloatingBubbleService : Service() {
             if (sm.keysVisible.value) R.string.notification_action_hide_keys
             else R.string.notification_action_show_keys
         )
-        val pauseLabel = getString(R.string.overlay_close_overlay)
+        val pauseLabel = getString(R.string.notification_action_close)
         val replayState = ReplayCoordinator.state.value
         val replaying = replayState.phase != ReplayCoordinator.Phase.IDLE
         return NotificationCompat.Builder(this, CHANNEL_ID).apply {
@@ -280,8 +280,9 @@ class FloatingBubbleService : Service() {
                     else -> getString(R.string.notification_text_overlay_running)
                 }
             )
-            // 折叠态只放得下 3 个 action：关闭悬浮窗 / 隐藏按键 / 录制（回放中变为停止）。
-            // 展开态再放编辑布局与回放库，总共 5 个，避免第 6 个被系统吞掉。
+            // HyperOS 上 action 多一个就会把文字压成「关…」甚至空白，所以固定 4 个、
+            // 每个标签最多 2 个字：关闭 / 隐藏 / 录制（回放中为停止）/ 编辑。
+            // 回放库入口只在主界面播放图标和「轨迹已保存」通知里，不放进常驻通知。
             setStyle(NotificationCompat.BigTextStyle())
             setContentIntent(settingsPendingIntent())
             setOngoing(true)
@@ -293,21 +294,20 @@ class FloatingBubbleService : Service() {
             if (replaying) {
                 addAction(
                     0,
-                    getString(R.string.replay_stop),
+                    getString(R.string.notification_action_stop),
                     servicePendingIntent(ACTION_STOP_REPLAY, 108)
                 )
             } else {
                 addAction(
                     0,
                     getString(
-                        if (TrajectoryRecorder.isRecording) R.string.notification_action_stop_trajectory
+                        if (TrajectoryRecorder.isRecording) R.string.notification_action_stop
                         else R.string.notification_action_start_trajectory
                     ),
                     servicePendingIntent(ACTION_TOGGLE_TRAJECTORY, 107)
                 )
             }
             addAction(0, editLabel, servicePendingIntent(ACTION_TOGGLE_EDIT, 101))
-            addAction(0, getString(R.string.replay_open_library), replayLibraryPendingIntent())
         }.build()
     }
 

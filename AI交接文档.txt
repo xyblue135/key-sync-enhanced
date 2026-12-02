@@ -1,6 +1,6 @@
 ================================================================================
 AI 交接文档 —— KeySync Enhanced（屏幕助手 / 三角洲行动 键鼠映射）
-最后更新：2026-12-02 22:00（版本 5.5.0-android16）
+最后更新：2026-12-02 22:40（版本 5.5.1-android16）
 本文档写给「下一个接手这个项目的 AI」。读完这一页你应该知道：用户要什么、
 现在做到哪、哪些是红线、下一步该动哪。
 ================================================================================
@@ -27,7 +27,7 @@ gh CLI：    已认证为 xyblue135，可直接 gh run list / gh release list
 应用名：    屏幕助手
 applicationId：com.mori.screenhelper     ← 故意中性化，README §1.0 有说明
 namespace：  com.devoid.keysync          ← 保持不动（决定源码路径与 R 类，不参与系统身份）
-当前版本：  5.5.0-android16 / versionCode 135
+当前版本：  5.5.1-android16 / versionCode 136
 minSdk 29，targetSdk 36
 
 ⚠ namespace 与 applicationId 不一致是**有意设计**。不要为了"整洁"去改 namespace，
@@ -94,8 +94,11 @@ minSdk 29，targetSdk 36
     adb ... shell dumpsys package com.mori.screenhelper | grep versionName
 
 
-五、今天这一串版本改了什么（5.4.6 → 5.5.0，全部已推送并打 tag）
+五、今天这一串版本改了什么（5.4.6 → 5.5.1，全部已推送并打 tag）
 --------------------------------------------------------------------------------
+5.5.1  通知栏恢复 4 个 action（去掉「回放库」），标签压到 2 字（关闭/隐藏/录制/编辑），
+       修复 HyperOS 上「关…」和空白按钮；回放库入口只在主界面与保存通知里。
+
 5.5.0  录制改为「回放库」，不再合成 MP4
        - 删除 TrajectoryVideoRenderer（MediaCodec/MediaMuxer/相册写入/渲染通知）。
        - 新增 ReplayStore：filesDir/replays/<id>.json + index.json，最多 20 条，

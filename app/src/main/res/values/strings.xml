@@ -247,8 +247,9 @@
     <string name="overlay_done">完成</string>
     <string name="notification_controls_required">请开启 KeySync 通知及按键悬浮窗通知频道，才能使用编辑和关闭入口。开启后请重新启动游戏。</string>
     <string name="profiles_temporary_changes">预设未成功读取，本次修改不会保存，请重启后重试</string>
+    <string name="notification_action_close">关闭</string>
+    <string name="notification_action_stop">停止</string>
     <string name="notification_action_start_trajectory">录制</string>
-    <string name="notification_action_stop_trajectory">停止并保存</string>
     <string name="trajectory_started">轨迹录制已开始，最长 60 秒，再点一次停止并保存</string>
     <string name="trajectory_empty">没有录到任何触点或按键</string>
     <string name="replay_channel_name">轨迹回放</string>
