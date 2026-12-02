@@ -567,6 +567,15 @@ class EventHandler(
     @Volatile
     var wasdAngleJitterDeg = 4f
 
+    /**
+     * 起按点朝**反方向**偏移的距离（px），由 WASD 齿轮里的百分比 × 摇杆半径算出。
+     *
+     * 按 A 时起点偏向 D 侧、按 W 时偏向 S 侧，然后朝目标推过去。这样起点与落点
+     * 连成的线段必然穿过摇杆中心附近——只按圆内随机取点时，中心那一圈反而是空的。
+     */
+    @Volatile
+    var wasdStartBiasPx = 0f
+
     /** 本次按压段的方向偏移（弧度），换向时重新采样一次，按住期间稳定。 */
     private var pressAngleJitter = 0f
     private var wasdJitterJob: Job? = null
@@ -778,9 +787,9 @@ class EventHandler(
             startWasdLiftTransition(pointerId, mask, center, end)
             return
         }
-        // 有半径且不是同向推杆时才贴圈画弧；反向切换里只有 RIM 走外圈。
-        val useArc = hasRadius && turn >= SMALL_TURN_RAD &&
-            (!opposite || route == OppositeRoute.RIM)
+        // 有半径且不是同向推杆时才贴圈画弧；反向切换一律不贴外圈
+        // （贴外圈绕过去 = 半个大圆，反复几次就是圆环）。
+        val useArc = hasRadius && turn >= SMALL_TURN_RAD && !opposite
         val bowSign = if (Random.nextBoolean()) 1f else -1f
         // 弧线内切幅度、弯曲方向和时长每次都独立随机，避免所有回路叠成一朵对称的花。
         val arcScale = if (useArc) 0.86f + Random.nextFloat() * 0.10f else 1f
@@ -857,23 +866,23 @@ class EventHandler(
         return start * (u * u) + control * (2f * u * t) + end * (t * t)
     }
 
-    /** 反向切换（A↔D / W↔S）的四种走法。 */
-    private enum class OppositeRoute { CROSS, RIM, LIFT, NEAR_LINE }
+    /** 反向切换（A↔D / W↔S）的三种走法。 */
+    private enum class OppositeRoute { CROSS, LIFT, NEAR_LINE }
 
     /**
-     * 反向切换按 25:30:20:25 抽走法。
+     * 反向切换按 30:25:45 抽走法。
      *
-     * 为什么要随机：任何**单一**走法只要反复出现，都会在轨迹图上叠出一条固定的线。
-     * 四种走法的形态差异很大（断开 / 外圈弧 / 穿心浅弧 / 几乎直线），堆量后才会散开。
-     * NEAR_LINE 是最像人的一档：拇指快速反向时多数就是几乎直线地推过去，
-     * 只有大角度换向才会绕弧——全部走大曲线反而不像手。
+     * **不再有「贴外圈绕行」**：从 A 沿半径 R 的上半圈绕到 D，在轨迹图上就是半个大圆；
+     * 反复反向几次就会和上一次的绕行叠成一个完整的圆环——这是致命特征，
+     * 真人拇指根本不会以恒定半径绕半圈。
+     *
+     * 剩下三种：断开、穿心浅弧、几乎直线。三种都不会画出大而规则的圆弧。
      */
     private fun pickOppositeRoute(): OppositeRoute {
         val roll = Random.nextFloat()
         return when {
-            roll < 0.25f -> OppositeRoute.LIFT
-            roll < 0.55f -> OppositeRoute.RIM
-            roll < 0.75f -> OppositeRoute.CROSS
+            roll < 0.30f -> OppositeRoute.LIFT
+            roll < 0.55f -> OppositeRoute.CROSS
             else -> OppositeRoute.NEAR_LINE
         }
     }
@@ -944,19 +953,18 @@ class EventHandler(
         val delta = target - center
         val radius = delta.getDistance()
         if (radius <= 1f) return center
-        // 出发点与「回中」共用同一个圆：在圆内**按面积均匀**取点。
-        //
-        // 旧实现固定落在目标方向 55%–75% 半径处，也就是每次起按都贴在同一条轴线上，
-        // 轨迹回放里能看出一束从中心放射出去的直线——这比落点方差更容易被判为机器。
-        // 现在起点是圆内任意位置，再沿弧线推向目标点；位移方向仍然朝目标（见下）。
-        val jitter = wasdCenterJitterPx
-        if (jitter <= 0.5f) return center
-        val angle = Random.nextFloat() * 2f * PI.toFloat()
-        val distance = sqrt(Random.nextFloat()) * jitter
-        var offset = Offset(cos(angle) * distance, sin(angle) * distance)
-        // 起点必须在目标方向的半平面内，否则第一段位移方向是反的，游戏会先判定成反向推动。
         val unit = delta / radius
-        if (offset.x * unit.x + offset.y * unit.y < 0f) offset = Offset(-offset.x, -offset.y)
+        // 起点朝**反方向**偏一段：按 A 时从偏 D 的位置起推，按 W 时从偏 S 的位置起推。
+        // 这样起点→落点的线段一定穿过摇杆中心附近，堆量后中间不会空出一圈；
+        // 而且反向切换时起点天然落在「即将离开的一侧」，位移方向始终朝目标。
+        var offset = -unit * wasdStartBiasPx
+        // 再叠圆内抖动（回中/出发圆），避免每次都精确落在反方向的同一条轴上。
+        val jitter = wasdCenterJitterPx
+        if (jitter > 0.5f) {
+            val angle = Random.nextFloat() * 2f * PI.toFloat()
+            val distance = sqrt(Random.nextFloat()) * jitter
+            offset += Offset(cos(angle) * distance, sin(angle) * distance)
+        }
         return center + offset
     }
 
@@ -2481,6 +2489,9 @@ class EventHandler(
         if (joystickRadius > 1f) wasdCenterJitterPx = joystickRadius * (percent / 100f)
         wasdRangeScale = item.rangeScale.coerceIn(0.3f, 2f)
         wasdAngleJitterDeg = item.angleJitterDeg.coerceIn(0f, 20f)
+        if (joystickRadius > 1f) {
+            wasdStartBiasPx = joystickRadius * (item.startBiasPercent.coerceIn(0, 120) / 100f)
+        }
         wasdMap[MASK_W] = KeyMap(position = item.w, center = item.center)
         wasdMap[MASK_A] = KeyMap(position = item.a, center = item.center)
         wasdMap[MASK_S] = KeyMap(position = item.s, center = item.center)

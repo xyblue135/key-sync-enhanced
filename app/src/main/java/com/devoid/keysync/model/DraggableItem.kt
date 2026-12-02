@@ -77,6 +77,14 @@ data class VariableKey(
          */
         var angleJitterDeg: Float = 4f,
         /**
+         * 起按点朝**反方向**偏移的距离，占摇杆半径的百分比。
+         *
+         * 按 A 时起点偏向 D 侧、按 W 时偏向 S 侧，然后朝目标推过去——这样起点与落点
+         * 连成的线段一定穿过摇杆中心附近，堆量后中间不会空出一圈。
+         * 用百分比而不是像素：摇杆大小随设备/缩放变化，百分比才跨设备一致。
+         */
+        var startBiasPercent: Int = 30,
+        /**
          * 摇杆范围倍数：触点相对中心推出的距离乘上它。
          * 1f = 与按键布局一致；>1 更靠外（更容易触发满速），<1 更靠内。
          */
@@ -86,7 +94,7 @@ data class VariableKey(
         override fun copy(id: Int, position: Offset): DraggableItem =
             WASDGroup(
                 id, position, scale, sprintScale, center, w, a, s, d,
-                sprintForwardDistance, sprintSideDistance, centerJitterPercent, angleJitterDeg, rangeScale, anchorPosition,
+                sprintForwardDistance, sprintSideDistance, centerJitterPercent, angleJitterDeg, startBiasPercent, rangeScale, anchorPosition,
             )
     }
 

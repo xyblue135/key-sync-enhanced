@@ -620,6 +620,9 @@ fun ItemsContainer(
                 var angleJitter by remember(target.id) {
                     mutableFloatStateOf(target.angleJitterDeg.coerceIn(0f, 20f))
                 }
+                var startBias by remember(target.id) {
+                    mutableFloatStateOf(target.startBiasPercent.toFloat().coerceIn(0f, 100f))
+                }
                 Column(Modifier.padding(24.dp).widthIn(min = 240.dp)) {
                     Text("方向随机偏移", style = MaterialTheme.typography.titleMedium)
                     Text("±${String.format("%.1f", angleJitter)}°（每次换向重新采样）")
@@ -632,6 +635,20 @@ fun ItemsContainer(
                         "摇杆只有 8 个方向点，落点永远围绕这 8 个角度；真人是连续角度。" +
                             "给目标方向加偏移就能把 8 向抹成连续方向。" +
                             "但调太大时按 W 会明显斜着走（还会掉速度），建议 3–8°。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.size(12.dp))
+                    Text("起按点反向偏移", style = MaterialTheme.typography.titleMedium)
+                    Text("${startBias.roundToInt()}% 的摇杆半径（朝反方向）")
+                    Slider(
+                        value = startBias.coerceIn(0f, 100f),
+                        onValueChange = { startBias = it },
+                        valueRange = 0f..100f,
+                    )
+                    Text(
+                        "按 A 时起点偏向 D 侧、按 W 时偏向 S 侧，再朝目标推过去。" +
+                            "这样起点→落点的线段会穿过摇杆中心附近，堆量后中间不会空出一圈。" +
+                            "0 = 只在中心圆内随机；建议 25–40%。",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(Modifier.size(12.dp))
@@ -701,6 +718,7 @@ fun ItemsContainer(
                                 target.sprintSideDistance = side
                                 target.centerJitterPercent = centerJitter.roundToInt().coerceIn(0, 150)
                                 target.angleJitterDeg = angleJitter.coerceIn(0f, 20f)
+                                target.startBiasPercent = startBias.roundToInt().coerceIn(0, 100)
                                 target.rangeScale = rangeScale.coerceIn(0.3f, 2f)
                                 configuringWasd = null
                                 wasdSprintPreview = null
