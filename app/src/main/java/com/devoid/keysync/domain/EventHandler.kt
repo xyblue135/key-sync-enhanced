@@ -95,7 +95,7 @@ class EventHandler(
     private val macroHandler = Handler(macroThread.looper)
     private val macroRunner = ClickMacroRunner(
         schedule = { delay, action -> macroHandler.postDelayed(action, delay.coerceAtLeast(0L)) },
-        down = { position -> eventInjector.injectPointer(macroPointerId, position, scripted = true) },
+        down = { position -> eventInjector.injectPointer(macroPointerId, scriptedLanding(position), scripted = true) },
         up = { eventInjector.releasePointer(macroPointerId, scripted = true) },
     )
     private var macros = emptyList<ClickMacro>()
@@ -143,7 +143,8 @@ class EventHandler(
                     if (!isActive) return@launch
                     val pointer = extraTapPointerBase + (extraTapCursor++ % 8)
                     extraTapInFlightPointer = pointer
-                    eventInjector.injectPointer(pointer, position, scripted = true)
+                    // 每个落点单独采样：连按多个落点时不会每次都落在同一像素。
+                    eventInjector.injectPointer(pointer, scriptedLanding(position), scripted = true)
                     delay(sampleMacroHoldDuration().coerceIn(30L, 200L))
                     if (extraTapInFlightPointer == pointer) {
                         eventInjector.releasePointer(pointer, scripted = true)
@@ -167,7 +168,7 @@ class EventHandler(
         val pointer = extraTapPointerBase + (extraTapCursor++ % 8)
         extraTapPulse.tap(
             pointer,
-            down = { eventInjector.injectPointer(pointer, position, scripted = true) },
+            down = { eventInjector.injectPointer(pointer, scriptedLanding(position), scripted = true) },
             up = { eventInjector.releasePointer(pointer, scripted = true) },
         )
     }
@@ -181,9 +182,11 @@ class EventHandler(
     fun doubleTapExtraPoint(position: Offset, gapMs: Long = 90L) {
         val pointer = extraTapPointerBase + (extraTapCursor++ % 8)
         val tapOnce = {
+            // 两下各自采样：真人双击的两下落点本来就不在同一像素。
+            val landing = scriptedLanding(position)
             extraTapPulse.tap(
                 pointer,
-                down = { eventInjector.injectPointer(pointer, position, scripted = true) },
+                down = { eventInjector.injectPointer(pointer, landing, scripted = true) },
                 up = { eventInjector.releasePointer(pointer, scripted = true) },
             )
         }
@@ -228,7 +231,7 @@ class EventHandler(
     /** 宏的一步：在指定位置按下，不经过任何按键模式/换位逻辑。 */
     fun pressSeqPointer(pointerId: Int, position: Offset) {
         activeSeqPointers.add(pointerId)
-        eventInjector.injectPointer(pointerId, position, scripted = true)
+        eventInjector.injectPointer(pointerId, scriptedLanding(position), scripted = true)
     }
 
     fun releaseSeqPointer(pointerId: Int) {
@@ -497,6 +500,30 @@ class EventHandler(
         val maxRadius = keyJitterMaxRadius(map)
         if (maxRadius <= 0f) return Offset.Zero
         return landingAnchor.offset(anchorKey(map), maxRadius)
+    }
+
+    /**
+     * 脚本触点的落点（宏步骤、连按落点、序列步骤）。
+     *
+     * 这些路径拿到的是「配置好的精确像素」，旧实现每一步都在同一个坐标按下，
+     * 于是 σ_x = σ_y = 0：跑到第几百次点击时，落在完全相同的一像素上。真人指腹
+     * 每次落点有 1–2px 散布，并且围绕一个稳定的手感锚点——所以这里复用按钮落点
+     * 的那套锚点模型，只是半径按「无名按钮」的保守值取。
+     *
+     * 开关跟随「其他按键拟人化」，强度跟随全局滑杆；关掉时行为与旧版完全一致。
+     */
+    private fun scriptedLanding(position: Offset): Offset {
+        if (!keyHumanization || strengthFactor <= 0.001f) return position
+        val radius = SCRIPTED_LANDING_MAX_RADIUS_PX * strengthFactor
+        return position + landingAnchor.offset(scriptedAnchorKey(position), radius)
+    }
+
+    /** 脚本触点的手感锚点身份键：同一个目标像素永远映射到同一个锚点。 */
+    private fun scriptedAnchorKey(position: Offset): Int {
+        var hash = 0x5A17
+        hash = hash * 31 + position.x.roundToInt()
+        hash = hash * 31 + position.y.roundToInt()
+        return hash
     }
 
     /** 按钮身份键：位置在布局内稳定，用它区分不同按钮的手感锚点。 */
@@ -2513,5 +2540,14 @@ class EventHandler(
         const val KEY_JITTER_SAFE_FRACTION = 0.18f
         /** 按钮尺寸未知时的兜底最大随机半径（px）。 */
         const val KEY_JITTER_FALLBACK_PX = 8f
+
+        /**
+         * 脚本触点（宏/连按/序列）的落点最大随机半径（px）。
+         *
+         * 这些落点没有按钮尺寸可参考，取一个保守常数：真人在同一目标像素上的散布
+         * 标准差约 1–2px，锚点 + Rayleigh 抖动在这个半径上正好落在该量级，
+         * 同时即便目标是很小的 UI 元素也不会点空。
+         */
+        const val SCRIPTED_LANDING_MAX_RADIUS_PX = 6f
     }
 }

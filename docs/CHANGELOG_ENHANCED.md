@@ -2,6 +2,31 @@
 
 > 5.2–5.4.6 只写在提交信息里，本文件从 5.4.7 起恢复记录。历史查询用 `git log --oneline`。
 
+## 5.4.8-android16 — 2026-12-02
+
+### 问题
+
+宏步骤、连按落点、双击这些**脚本触点**直接使用配置里的精确像素：
+
+```kotlin
+eventInjector.injectPointer(pointer, position, scripted = true)   // position 来自配置
+```
+
+于是跑到第 300 次时，第 300 次的落点和第 1 次**在同一像素**：σ_x = σ_y = 0。这是「几何理想性」判据里最便宜的一条——不需要模型，不需要采样量，同一目标点重复出现时看坐标是否变化即可。
+
+### 改动
+
+- 新增 `EventHandler.scriptedLanding(position)`：复用已有的落点锚点模型（稳定锚点 + Rayleigh 抖动，锚点按 2% 半径游走），最大半径 `6px × 拟人化强度`。
+- 锚点身份键由**目标像素**推出，所以同一个目标点永远映射到同一个手感锚点（换布局才换锚点）。
+- 接入四条路径：宏每一步（`macroRunner.down`）、连按单个落点（`tapExtraPoint`）、连按序列（`tapExtraPointsSequential`）、双击（`doubleTapExtraPoint`，两下各自采样）、快速切枪宏（`pressSeqPointer`）。
+- 开关跟随「其他按键拟人化」，关掉后行为与旧版逐字节一致。
+
+### 为什么不点空
+
+真人在同一目标点的散布标准差约 1–2px，锚点 + Rayleigh 在本半径下的总偏移 ≤ 9px。即便目标是屏幕上的小按钮，9px 也只占 1200px 宽度的 0.75%。
+
+---
+
 ## 5.4.7-android16 — 2026-12-02
 
 ### 问题

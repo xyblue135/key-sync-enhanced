@@ -31,6 +31,7 @@
 | 2.6 | 轨迹节奏固定值 | 每次相同的步数与步长 | WASD 回中固定 4 步×20ms；回中补发固定 60px/段 | 步数 4–7、步间 14–34ms；补发 42–78px/段 | `EventHandler` + `IntervalSampler` |
 | 2.7 | 多指触点相关性 | 多指压力/面积同步变化 | 全管理器共用一个 `ContactDrift`，相关性 1 | 每个触点独立漂移状态 | `EventManagerImpl.contactDrifts` |
 | 2.8 | 轮盘轨迹几何 | 半径标准差 / 每圈闭合误差 / 角增量方差 | `中心 + R·(cosθ, sinθ)`：σ_r = 0、闭合误差 0、30° 恒定；拖到外圈时被**沿半径投影回圆周** | 每次按住重采样一条不规则闭合曲线（谐波 + 呼吸 + 圆心漂移 + 抖动），角度仍由调用方决定 | `injection/WheelOrbit.kt` |
+| 2.9 | 脚本触点落点 | 宏/连按每一步的坐标是否每次都相同 | 精确等于配置像素：σ_x = σ_y = 0 | 复用落点锚点模型（锚点 + Rayleigh，最大半径 6px × 强度） | `EventHandler.scriptedLanding` |
 
 ### 2.1 几何理想性：比噪声更便宜的一条判据
 
@@ -50,7 +51,8 @@
 | 轮盘（滚轮驱动 + 拖拽驱动） | ✅ 5.4.7 | `WheelOrbit` |
 | 按键落点 | ✅ 4.0 | `LandingAnchor` |
 | WASD 摇杆轨迹 | ✅ 2.x–4.x | 贝塞尔回中 + 乱线路径 + 方向偏置 |
-| 宏每步落点 | ❌ 仍是精确配置坐标 | `ClickMacroRunner` 直接使用 `steps[index].screenPosition()` |
+| 宏每步落点 | ✅ 5.4.8 | `EventHandler.scriptedLanding()` |
+| 连按落点 / 双击 | ✅ 5.4.8 | 同上 |
 
 ## 3. 环境指纹
 
