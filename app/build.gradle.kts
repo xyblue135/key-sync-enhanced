@@ -65,8 +65,8 @@ android {
         applicationId = "com.mori.screenhelper"
         minSdk = 29
         targetSdk = 36
-        versionCode = 131
-        versionName = "5.4.8-android16"
+        versionCode = 132
+        versionName = "5.4.9-android16"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

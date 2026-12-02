@@ -53,6 +53,7 @@
 | WASD 摇杆轨迹 | ✅ 2.x–4.x | 贝塞尔回中 + 乱线路径 + 方向偏置 |
 | 宏每步落点 | ✅ 5.4.8 | `EventHandler.scriptedLanding()` |
 | 连按落点 / 双击 | ✅ 5.4.8 | 同上 |
+| 滚轮方向绑定点按 | ✅ 5.4.9 | `handleScrollBinding` 改走 `humanizedMap` |
 
 ## 3. 环境指纹
 

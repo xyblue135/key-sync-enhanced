@@ -264,8 +264,11 @@ class EventHandler(
         if (key == shootingModeKeyCode) { toggleShootingMode(); return true }
         val mapping = keyMap[key] ?: return false
         val pointer = pointerIds[key] ?: return false
+        // 滚轮方向是一次完整的点按，落点要走和普通按键同一条拟人化路径：
+        // 旧实现在这里直接注入 mapping.position，滚轮每转一格都精确落在按钮中心。
+        val landing = humanizedMap(mapping).position
         scrollPulse.tap(pointer,
-            down = { eventInjector.injectPointer(pointer, mapping.position) },
+            down = { eventInjector.injectPointer(pointer, landing) },
             up = { eventInjector.releasePointer(pointer) })
         return true
     }
