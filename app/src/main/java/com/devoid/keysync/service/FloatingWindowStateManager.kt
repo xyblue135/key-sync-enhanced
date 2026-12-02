@@ -1561,7 +1561,7 @@ class FloatingWindowStateManager @Inject constructor(
      * 触点中心由 onGloballyPositioned 重新上报。
      */
     fun updateItemSize(itemId: Int, sizeDp: Float) {
-        val clamped = sizeDp.coerceIn(28f, 110f)
+        val clamped = sizeDp.coerceIn(10f, 550f)
         var changed = false
         _containerItems.value.forEach { item ->
             when (item) {

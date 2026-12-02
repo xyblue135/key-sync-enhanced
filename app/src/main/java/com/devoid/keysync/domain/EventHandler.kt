@@ -552,6 +552,10 @@ class EventHandler(
      */
     @Volatile
     var wasdCenterJitterPx = DEFAULT_WASD_CENTER_JITTER_PX
+
+    /** 摇杆范围倍数：触点推出的距离乘上它（按钮设置里可配，1f = 与布局一致）。 */
+    @Volatile
+    var wasdRangeScale = 1f
     private var wasdJitterJob: Job? = null
     private var wasdTransitionJob: Job? = null
     /** 松开全部方向键后的回中协程；新方向按下时会取消它，直接接弧。 */
@@ -630,14 +634,18 @@ class EventHandler(
     }
 
     /** 按钮允许的最大随机半径：优先按实际像素尺寸，未知时退回 8px。 */
+    /**
+     * 按钮允许的最大随机半径 = **按钮自身尺寸**（不是它的一小部分）。
+     *
+     * 旧实现是 `hitSizePx * 0.18f * 强度`：按钮 120px、强度 50 时只有 10.8px 的半径，
+     * 也就是按钮中心 18% 见方的一小块——轨迹回放里永远是一个「子区域」。
+     * 现在直接按按钮遮罩算：半边长留 8% 内边距（避免按到判定区外），其余全部可用。
+     * 强度滑杆不再缩小覆盖范围（它只影响触点几何与持键微抖）。
+     */
     private fun keyJitterMaxRadius(map: KeyMap): Float {
         if (!keyHumanization || strengthFactor <= 0.001f) return 0f
-        val base = if (map.hitSizePx > 1f) {
-            map.hitSizePx * KEY_JITTER_SAFE_FRACTION
-        } else {
-            KEY_JITTER_FALLBACK_PX
-        }
-        return base * strengthFactor
+        val size = if (map.hitSizePx > 1f) map.hitSizePx else KEY_JITTER_FALLBACK_PX * 2f
+        return size * 0.5f * KEY_JITTER_SAFE_FRACTION
     }
 
     /** 抖动周期可配置，并在 ±20% 内随机，避免固定间隔形成周期性信号。 */
@@ -1585,7 +1593,7 @@ class EventHandler(
             noteWasdSwayAnchor()
         }
         val nominal = entry.center!!.let { center ->
-            val delta = (entry.position - center) * (pressVariation * pressLandingScale)
+            val delta = (entry.position - center) * (pressVariation * pressLandingScale * wasdRangeScale)
             val cosA = cos(pressLandingAngle)
             val sinA = sin(pressLandingAngle)
             center + Offset(delta.x * cosA - delta.y * sinA, delta.x * sinA + delta.y * cosA)
@@ -2346,7 +2354,11 @@ class EventHandler(
     }
 
     /** Publish the joystick entries for [item] into [wasdMap]. */
+    /** 发布 [item] 的摇杆数据到 [wasdMap]。 */
     private fun putWasdEntries(item: DraggableItem.WASDGroup) {
+        // 每个摇杆自己的回中区域与范围（在按钮设置里配置），覆盖全局默认。
+        wasdCenterJitterPx = item.centerJitterPx.coerceIn(0, 400).toFloat()
+        wasdRangeScale = item.rangeScale.coerceIn(0.3f, 2f)
         wasdMap[MASK_W] = KeyMap(position = item.w, center = item.center)
         wasdMap[MASK_A] = KeyMap(position = item.a, center = item.center)
         wasdMap[MASK_S] = KeyMap(position = item.s, center = item.center)
@@ -2657,9 +2669,11 @@ class EventHandler(
         /** 普通移动的推力在基准之上随机上浮 0–8%（再乘「WASD 晃动」系数）。 */
         const val WALK_VARIATION_RANGE = 0.08f
 
-        /** 普通按钮按压随机：最多偏到按钮边长的 40%（即覆盖到遮罩边缘附近），
-         *  同时仍留 8% 内边距，保证不会点出按钮判定区。 */
-        const val KEY_JITTER_SAFE_FRACTION = 0.40f
+        /**
+         * 落点安全系数：半径 = 按钮半边长 × 该系数。0.92 表示留 8% 内边距，
+         * 落点铺满整个按钮遮罩而不会按到判定区外。
+         */
+        const val KEY_JITTER_SAFE_FRACTION = 0.92f
         /** 按钮尺寸未知时的兜底最大随机半径（px）。 */
         const val KEY_JITTER_FALLBACK_PX = 8f
 

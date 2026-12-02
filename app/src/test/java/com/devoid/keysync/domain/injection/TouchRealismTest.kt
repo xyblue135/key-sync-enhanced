@@ -124,26 +124,26 @@ class TouchRealismTest {
         assertTrue(sample.pressure in 0.80f..1.0f)
     }
 
-    @Test fun landingPointsClusterAroundAStableAnchor() {
+    @Test fun landingPointsFillTheWholeButtonMask() {
         val anchor = LandingAnchor(Random(29))
         val radius = 30f
-        val points = (1..300).map { anchor.offset(key = 1, maxRadius = radius) }
+        val points = (1..400).map { anchor.offset(key = 1, maxRadius = radius) }
         // 方形按钮：两个轴各自不超过半边长，也就是整个遮罩都可达。
         assertTrue(points.all { abs(it.x) <= radius + 0.01f && abs(it.y) <= radius + 0.01f })
 
-        // 真人重复按同一按钮：落点方差仍应低于"每次在方形内均匀撒满"。
-        val meanX = points.map { it.x }.average()
-        val meanY = points.map { it.y }.average()
-        val variance = points.sumOf { (it.x - meanX) * (it.x - meanX) + (it.y - meanY) * (it.y - meanY) } / points.size
-        // 方形均匀采样：每轴方差 R²/3，两轴合计 2R²/3。
-        val uniformVariance = radius * radius * 2f / 3f
-        assertTrue("落点方差 $variance 未低于均匀采样 $uniformVariance", variance < uniformVariance * 0.6f)
-
-        // 同时也不能退化成一个针尖：必须覆盖到遮罩外圈才有"均匀铺开"的观感。
+        // 落点必须是**均匀**铺满按钮，而不是聚成中间一团（那正是"子区域"的观感）。
+        // 半边长 50% 之外的面积占 75%，实测占比应接近它。
         val farPoints = points.count {
             abs(it.x) > radius * 0.5f || abs(it.y) > radius * 0.5f
         }
-        assertTrue("落点没有覆盖到外圈：$farPoints/300", farPoints > 60)
+        assertTrue("落点没有铺满遮罩：外圈只有 $farPoints/400", farPoints > 400 * 0.62f)
+
+        // 方差也要接近均匀分布（方形均匀：两轴合计 2R²/3）。
+        val meanX = points.map { it.x }.average()
+        val meanY = points.map { it.y }.average()
+        val variance = points.sumOf { (it.x - meanX) * (it.x - meanX) + (it.y - meanY) * (it.y - meanY) } / points.size
+        val uniformVariance = radius * radius * 2f / 3f
+        assertTrue("落点方差 $variance 明显低于均匀采样 $uniformVariance", variance > uniformVariance * 0.75f)
     }
 
     @Test fun differentKeysGetIndependentAnchors() {

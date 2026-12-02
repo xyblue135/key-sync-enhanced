@@ -259,7 +259,8 @@ fun ItemsContainer(
             val wasdGroup = containerItems.filterIsInstance<DraggableItem.WASDGroup>().firstOrNull()
             val ring = wasdRingGeometry
             if (wasdGroup != null && ring != null) {
-                WasdRadiusRings(wasdGroup, ring, wasdSprintPreview, wasdCenterJitterPx)
+                // 回中圆用这个摇杆自己的配置（齿轮里的「回中区域」），不是全局默认值。
+                WasdRadiusRings(wasdGroup, ring, wasdSprintPreview, wasdGroup.centerJitterPx)
             }
         }
         // 鼠标双范围：手绘多边形优先；没画时仍用默认方形（以 ` 为中心）。
@@ -608,7 +609,42 @@ fun ItemsContainer(
                 configuringWasd = null
                 wasdSprintPreview = null
             }) {
+                var centerJitter by remember(target.id) {
+                    mutableFloatStateOf(target.centerJitterPx.toFloat().coerceIn(0f, 400f))
+                }
+                var rangeScale by remember(target.id) {
+                    mutableFloatStateOf(target.rangeScale.coerceIn(0.3f, 2f))
+                }
                 Column(Modifier.padding(24.dp).widthIn(min = 240.dp)) {
+                    Text("WASD 摇杆范围", style = MaterialTheme.typography.titleMedium)
+                    Text("范围倍数：${String.format("%.2f", rangeScale)}×（1.00 = 与按键布局一致）")
+                    Slider(
+                        value = rangeScale.coerceIn(0.3f, 2f),
+                        onValueChange = { rangeScale = it },
+                        valueRange = 0.3f..2f,
+                    )
+                    Text(
+                        "触点相对摇杆中心推出的距离乘上这个倍数。调大更容易触发满速/疾跑，" +
+                            "调小适合小屏或需要精细控制。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.size(12.dp))
+                    Text("回中区域（圆形）", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "半径：${centerJitter.roundToInt()} px" +
+                            if (centerJitter <= 0f) "（严格回到中心）" else ""
+                    )
+                    Slider(
+                        value = centerJitter.coerceIn(0f, 400f),
+                        onValueChange = { centerJitter = it },
+                        valueRange = 0f..400f,
+                    )
+                    Text(
+                        "疾跑松手后触点收回的位置在这个圆内**按面积均匀**取点，堆量后是一个" +
+                            "密度均匀的圆盘，不会聚在中心。0 = 严格回到中心。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.size(12.dp))
                     Text("Shift 疾跑距离", style = MaterialTheme.typography.titleMedium)
                     Text("W 前向：${forward.roundToInt()} px")
                     Slider(value = forward.coerceIn(10f, 1000f), onValueChange = {
@@ -643,6 +679,8 @@ fun ItemsContainer(
                             TextButton(onClick = {
                                 target.sprintForwardDistance = forward
                                 target.sprintSideDistance = side
+                                target.centerJitterPx = centerJitter.roundToInt().coerceIn(0, 400)
+                                target.rangeScale = rangeScale.coerceIn(0.3f, 2f)
                                 configuringWasd = null
                                 wasdSprintPreview = null
                             }) { Text("保存") }
@@ -1278,7 +1316,7 @@ fun KeyCaptureDialog(    currentWheelRadius: Float = 50f,
     var radius by remember { mutableFloatStateOf(currentWheelRadius.coerceIn(10f, 500f)) }
     var wheelOffsetX by remember { mutableFloatStateOf(currentWheelCenterOffset.x) }
     var wheelOffsetY by remember { mutableFloatStateOf(currentWheelCenterOffset.y) }
-    var sizeDp by remember { mutableFloatStateOf(currentSizeDp.coerceIn(28f, 110f)) }
+    var sizeDp by remember { mutableFloatStateOf(currentSizeDp.coerceIn(10f, 550f)) }
     val borderColor = MaterialTheme.colorScheme.outline
 
     // 悬浮窗跑在 Service 里没有 Activity 焦点，Compose 的 onKeyEvent 收不到物理按键
@@ -1350,7 +1388,7 @@ fun KeyCaptureDialog(    currentWheelRadius: Float = 50f,
             Slider(
                 value = sizeDp,
                 onValueChange = { sizeDp = it; onSizeDpChange(it) },
-                valueRange = 28f..110f
+                valueRange = 10f..550f
             )
             Text("侧键或滚轮可直接触发捕获，也可从鼠标绑定列表选择。滚轮绑定始终点击一次；轮盘打开时优先用于轮盘选择。",
                 style = MaterialTheme.typography.bodySmall)

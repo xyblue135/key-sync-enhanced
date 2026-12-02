@@ -232,30 +232,34 @@ class LandingAnchor(private val random: Random = Random.Default) {
      */
     fun offset(key: Int, maxRadius: Float, square: Boolean = true): Offset {
         if (maxRadius <= 0f) return Offset.Zero
-        val anchor = anchors.getOrPut(key) { seedAnchor(maxRadius, square) }
-        // 锚点缓慢游走：每次按压走 6% 的尺度，几十次按压才会明显换位置。
-        // 旧值 2% 太慢，几百次按压都还停在同一个点上，回放里就是一个不动的针尖。
+        if (square) {
+            // 方遮罩：在按钮内**均匀**取点。
+            //
+            // 「锚点 + 高斯」那套用在方形按钮上是错的：σ 再大，几百次按压之后仍然
+            // 是一个中间密、边缘疏的小团，回放里看起来就是按钮里的一个子区域。
+            // 真人手指落在按钮里的位置没有明显的中心偏好，均匀分布才和「按钮多大、
+            // 落点范围就多大」的直觉一致。
+            return Offset(
+                (random.nextFloat() * 2f - 1f) * maxRadius,
+                (random.nextFloat() * 2f - 1f) * maxRadius,
+            )
+        }
+        val anchor = anchors.getOrPut(key) { seedAnchor(maxRadius, false) }
+        // 圆遮罩（保留给需要「稳定手感锚点」的场景）：锚点每次游走 6%。
         val step = maxRadius * 0.06f
         val angle = random.nextFloat() * (2 * PI).toFloat()
         anchor[0] += cos(angle) * step * random.nextFloat()
         anchor[1] += sin(angle) * step * random.nextFloat()
-        clampTo(anchor, maxRadius, square)
+        clampTo(anchor, maxRadius, false)
 
-        // 按压内抖动：近似高斯，σ = 30% 半宽。旧值 22% 且上限 50% 半径，
-        // 导致落点集中在内圈；现在允许落到遮罩边缘。
         val sigma = maxRadius * 0.30f
         var x = anchor[0] + gaussian() * sigma
         var y = anchor[1] + gaussian() * sigma
-        if (square) {
-            x = x.coerceIn(-maxRadius, maxRadius)
-            y = y.coerceIn(-maxRadius, maxRadius)
-        } else {
-            val distance = sqrt(x * x + y * y)
-            if (distance > maxRadius) {
-                val scale = maxRadius / distance
-                x *= scale
-                y *= scale
-            }
+        val distance = sqrt(x * x + y * y)
+        if (distance > maxRadius) {
+            val scale = maxRadius / distance
+            x *= scale
+            y *= scale
         }
         return Offset(x, y)
     }

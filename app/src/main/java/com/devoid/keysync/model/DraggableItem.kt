@@ -60,10 +60,23 @@ data class VariableKey(
         var d: Offset = Offset.Zero,
         var sprintForwardDistance: Float? = null,
         var sprintSideDistance: Float? = null,
+        /**
+         * 疾跑松手后的「回中圆形区域」半径（px）。0 = 严格回到中心。
+         * 在这个圆内按面积均匀取点，堆量后是一个密度均匀的圆盘。
+         */
+        var centerJitterPx: Int = 8,
+        /**
+         * 摇杆范围倍数：触点相对中心推出的距离乘上它。
+         * 1f = 与按键布局一致；>1 更靠外（更容易触发满速），<1 更靠内。
+         */
+        var rangeScale: Float = 1f,
         override var anchorPosition: Offset? = null,
     ) : DraggableItem() {
         override fun copy(id: Int, position: Offset): DraggableItem =
-            WASDGroup(id, position, scale, sprintScale, center, w, a, s, d, sprintForwardDistance, sprintSideDistance, anchorPosition)
+            WASDGroup(
+                id, position, scale, sprintScale, center, w, a, s, d,
+                sprintForwardDistance, sprintSideDistance, centerJitterPx, rangeScale, anchorPosition,
+            )
     }
 
     @Serializable
