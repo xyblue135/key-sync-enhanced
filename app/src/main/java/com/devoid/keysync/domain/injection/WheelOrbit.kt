@@ -6,6 +6,7 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
@@ -49,6 +50,10 @@ class WheelOrbit(private val random: Random = Random.Default) {
     private var phase1 = 0f
     private var phase2 = 0f
 
+    /** 本次按住的椭圆扁率（短轴/长轴，0.72–1.0）与长轴方向。 */
+    private var axisRatio = 1f
+    private var axisRotation = 0f
+
     private var breathePhase = 0f
     private var breatheRate = 0f
 
@@ -78,6 +83,11 @@ class WheelOrbit(private val random: Random = Random.Default) {
         lobe2 = (0.010f + random.nextFloat() * 0.014f) * randomSign()
         phase1 = random.nextFloat() * TAU
         phase2 = random.nextFloat() * TAU
+        // 每次按住都是一条**椭圆**：长短轴比例与朝向都随机重采样。
+        // 拇指绕圈本来就不是正圆——手掌支点在圈外，划过的是一个偏心椭圆。
+        // 只有谐波（±2%–4%）时，视觉上仍然是一个圆；扁率才是最明显的那一档。
+        axisRatio = 0.72f + random.nextFloat() * 0.28f
+        axisRotation = random.nextFloat() * TAU
         breathePhase = random.nextFloat() * TAU
         breatheRate = 0.10f + random.nextFloat() * 0.12f
         driftLimit = nominalRadius * 0.020f
@@ -108,9 +118,17 @@ class WheelOrbit(private val random: Random = Random.Default) {
      * 而不是每个采样点独立乱跳（那样等于把圆心噪声当成圆，同样不真实）。
      */
     fun limitAt(angleRad: Float): Float {
+        // 椭圆：长轴 = nominalRadius，短轴 = ratio × 长轴，长轴方向每次按住随机。
+        // r(θ) = ab / sqrt((b·cos)² + (a·sin)²)，a = 1（归一化），b = axisRatio。
+        val local = angleRad - axisRotation
+        val axisA = 1f
+        val axisB = axisRatio
+        val ca = cos(local) * axisB
+        val sa = sin(local) * axisA
+        val ellipse = (axisA * axisB) / sqrt(ca * ca + sa * sa)
         val harmonic = 1f + lobe1 * sin(angleRad + phase1) + lobe2 * sin(2f * angleRad + phase2)
         val breathe = 1f + BREATHE_AMPLITUDE * sin(breathePhase)
-        return nominalRadius * harmonic * breathe
+        return nominalRadius * ellipse * harmonic * breathe
     }
 
     /**

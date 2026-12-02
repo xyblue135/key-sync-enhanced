@@ -773,7 +773,12 @@ class EventHandler(
         val arcScale = if (useArc) 0.86f + Random.nextFloat() * 0.10f else 1f
         val bowRatio = when {
             useArc -> 0f
-            opposite -> 0.03f + Random.nextFloat() * 0.19f       // 反向：深度随机 3%–22% 弦长
+            // 反向：NEAR_LINE 几乎是直线（1%–5% 弦长），CROSS 深度随机 3%–22% 弦长
+            opposite && route == OppositeRoute.NEAR_LINE -> 0.01f + Random.nextFloat() * 0.04f
+            opposite -> 0.03f + Random.nextFloat() * 0.19f
+            // 非反向：45% 走「近直线」，其余按角度大小弯。
+            // 真人的拇指短距离移动基本都是直线，只有大角度换向才明显绕弧。
+            Random.nextFloat() < 0.45f -> 0.01f + Random.nextFloat() * 0.05f
             starting -> 0.25f + Random.nextFloat() * 0.15f        // 近处起按，弯一小段
             !hasRadius -> 0.38f + Random.nextFloat() * 0.14f      // 从中心起按
             else -> 0.22f + Random.nextFloat() * 0.20f            // Shift 推杆/同轴换向
@@ -839,21 +844,24 @@ class EventHandler(
         return start * (u * u) + control * (2f * u * t) + end * (t * t)
     }
 
-    /** 反向切换（A↔D / W↔S）的三种走法。 */
-    private enum class OppositeRoute { CROSS, RIM, LIFT }
+    /** 反向切换（A↔D / W↔S）的四种走法。 */
+    private enum class OppositeRoute { CROSS, RIM, LIFT, NEAR_LINE }
 
     /**
-     * 反向切换按 3:4:3 抽走法。
+     * 反向切换按 25:30:20:25 抽走法。
      *
      * 为什么要随机：任何**单一**走法只要反复出现，都会在轨迹图上叠出一条固定的线。
-     * 三种走法的形态差异很大（断开 / 外圈弧 / 穿心浅弧），堆量后才会散开。
+     * 四种走法的形态差异很大（断开 / 外圈弧 / 穿心浅弧 / 几乎直线），堆量后才会散开。
+     * NEAR_LINE 是最像人的一档：拇指快速反向时多数就是几乎直线地推过去，
+     * 只有大角度换向才会绕弧——全部走大曲线反而不像手。
      */
     private fun pickOppositeRoute(): OppositeRoute {
         val roll = Random.nextFloat()
         return when {
-            roll < 0.30f -> OppositeRoute.LIFT
-            roll < 0.70f -> OppositeRoute.RIM
-            else -> OppositeRoute.CROSS
+            roll < 0.25f -> OppositeRoute.LIFT
+            roll < 0.55f -> OppositeRoute.RIM
+            roll < 0.75f -> OppositeRoute.CROSS
+            else -> OppositeRoute.NEAR_LINE
         }
     }
 
