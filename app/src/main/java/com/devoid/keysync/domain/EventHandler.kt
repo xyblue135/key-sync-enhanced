@@ -1621,8 +1621,9 @@ class EventHandler(
         val actualStart = joystickMotion.target
         val center = entry.center!!
         lastWasdCenter = center
-        // 新按下不再从摇杆正中心起：落在目标方向 55%–75% 半径处，再弯一小段到落点。
-        // 真人按浮动摇杆时手指就落在偏移位置，不会每次都精确戳中心。
+        // 新按下的**起点**来自「回中/出发圆」内的均匀随机点（不是摇杆正中心）。
+        // 真人按浮动摇杆时手指落在圆内任意位置，再沿弧线推到方向点；固定落在中心
+        // 会让每次起按的 DOWN 坐标完全相同，是最容易被读出来的一条。
         val startPoint = if (starting) randomPressStart(center, target) else actualStart
         val wantsTransition = wasdTransitionEnabled &&
             (directionChanged || starting) &&
@@ -1637,6 +1638,9 @@ class EventHandler(
             sendTarget = !wantsTransition,
             reanchorOnSprint = !wantsTransition,
             startOffset = startPoint,
+            // DOWN 点必须和过渡起点同一个坐标：否则按下后第一帧就会从出发点跳到
+            // 过渡起点，游戏会看到一次不自然的瞬移。
+            downPoint = startPoint,
         )
         if (moved) {
             stopWasdTransition()
@@ -2366,7 +2370,9 @@ class EventHandler(
             .takeIf { it > 1f }
             ?: (item.d - item.center).getDistance()
         val percent = item.centerJitterPercent.coerceIn(0, 150)
-        wasdCenterJitterPx = joystickRadius * (percent / 100f)
+        // 布局还没测量时（半径取不到）保持上一次的值，不要把半径压成 0——
+        // 那会让起按点又变回「摇杆正中心一个像素」。
+        if (joystickRadius > 1f) wasdCenterJitterPx = joystickRadius * (percent / 100f)
         wasdRangeScale = item.rangeScale.coerceIn(0.3f, 2f)
         wasdMap[MASK_W] = KeyMap(position = item.w, center = item.center)
         wasdMap[MASK_A] = KeyMap(position = item.a, center = item.center)

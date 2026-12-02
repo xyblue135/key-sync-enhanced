@@ -36,6 +36,14 @@ internal class JoystickMotion(
         reanchorOnSprint: Boolean = true,
         /** 新按下时首个落点；[sendTarget] = false 时用它代替 [target]，由调用方补曲线。 */
         startOffset: Offset = target,
+        /**
+         * 按下瞬间（DOWN）的落点，默认是摇杆中心。
+         *
+         * 摇杆语义是「先在某点 DOWN，再 MOVE 到方向点」。旧实现 DOWN 永远落在
+         * 摇杆正中心——一个固定像素，回放里每次起按都钉在同一点上。
+         * 现在由调用方传入「回中/出发圆」内的随机点。
+         */
+        downPoint: Offset = center,
     ): Boolean {
         if (mask == 0) {
             if (lastMask != 0) release(lastPointer)
@@ -54,7 +62,7 @@ internal class JoystickMotion(
         if (reanchor) release(lastPointer)
         val started = lastMask == 0 || reanchor
         if (started) {
-            start(pointer, center, if (sendTarget) target else startOffset)
+            start(pointer, downPoint, if (sendTarget) target else startOffset)
         } else {
             // 方向切换时先补一帧中点：真人的拇指是划过旧方向到新方向，不会瞬移。
             // 只多发一条 MOVE，不引入等待，也不触发 reanchor。
