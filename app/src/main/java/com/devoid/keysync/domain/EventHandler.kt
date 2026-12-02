@@ -797,7 +797,9 @@ class EventHandler(
             useArc -> 0f
             // 反向：NEAR_LINE 几乎是直线（1%–5% 弦长），CROSS 深度随机 3%–22% 弦长
             opposite && route == OppositeRoute.NEAR_LINE -> 0.01f + Random.nextFloat() * 0.04f
-            opposite -> 0.03f + Random.nextFloat() * 0.19f
+            // CROSS 深度收窄到 6%–16% 弦长：旧范围 3%–22% 同时包含「几乎直线」和
+            // 「明显很弯」两端，两个极端都不像人手——真人的中档弯曲更多。
+            opposite -> 0.06f + Random.nextFloat() * 0.10f
             // 非反向：45% 走「近直线」，其余按角度大小弯。
             // 真人的拇指短距离移动基本都是直线，只有大角度换向才明显绕弧。
             Random.nextFloat() < 0.45f -> 0.01f + Random.nextFloat() * 0.05f
@@ -808,10 +810,8 @@ class EventHandler(
         val normal = Offset(-chord.y / chordLength, chord.x / chordLength) *
             (chordLength * bowRatio * bowSign)
         val control = (start + end) / 2f + normal
-        // 近直线（bowRatio ≤ 9%）走「端点圆化」路径，见 lineRoundedPoint。
-        val nearLine = !useArc && bowRatio <= NEAR_LINE_BOW_LIMIT
-        // 端点横向偏移 2–5px：对 200px 的弦约等于端口处 10° 的切向偏转。
-        val lineBow = if (nearLine) 2f + Random.nextFloat() * 3f else 0f
+        // 端点圆化：所有非 arc 路径都加，端点横向 2–5px（≈10° 切向偏转）。
+        val lineBow = 2f + Random.nextFloat() * 3f
         // 大角度换向的弧长更长，需要更多中间点，否则回放里会被拉成折线。
         val pathLength = if (useArc) {
             abs(turn) * maxOf(startRadius, endRadius)
@@ -849,8 +849,7 @@ class EventHandler(
                     val t = raw * raw * (3f - 2f * raw)
                     val point = when {
                         useArc -> arcPoint(center, start, end, t, arcScale, bowSign)
-                        nearLine -> lineRoundedPoint(start, end, lineBow, bowSign, t)
-                        else -> bezierPoint(start, control, end, t)
+                        else -> roundedCurvePoint(start, control, end, lineBow, bowSign, t)
                     }
                     // 过渡段只叠极小毛刺（默认 0.4px）：外观不再是完美曲线，
                     // 但不参与时长和落点计算。明显的抖动留到到位驻留阶段。
@@ -871,17 +870,15 @@ class EventHandler(
     }
 
     /**
-     * A3：近直线路径的「端点圆化」。
+     * 端点圆化的曲线求值（A3 泛化版）。
      *
-     * 直线本身是对的（真人短距离换向就是直线），问题出在**折角**：二次贝塞尔在
-     * 两端切线方向与弦重合，和下一条路径接起来就是一个尖点，叠加图上非常扎眼。
-     *
-     * 这里用三次贝塞尔，控制点沿弦方向放在 15% 处、再朝两侧各偏 [bow] 像素，
-     * 形成一个极浅的 S 形：路径主体仍是直线，但两端各有 ≈10° 的切向偏转，
-     * 转弯因此是圆的而不是折的。端点仍然精确落在 start / end。
+     * 二次贝塞尔在两端切线方向与弦重合，和下一条路径接起来就是一个尖点。
+     * 这里升成三次贝塞尔，并对两端各加一个横向偏移 [bow]，让端点附近有 ≈10° 的
+     * 切向偏转——转弯是圆的，不是折的。主弯仍由 [control] 决定。
      */
-    private fun lineRoundedPoint(
+    private fun roundedCurvePoint(
         start: Offset,
+        control: Offset,
         end: Offset,
         bow: Float,
         sign: Float,
@@ -889,13 +886,15 @@ class EventHandler(
     ): Offset {
         val chord = end - start
         val length = chord.getDistance()
-        if (length < 1f) return start
-        val dir = chord / length
-        val perp = Offset(-dir.y, dir.x) * sign
-        val p1 = start + dir * (length * 0.15f) + perp * bow
-        val p2 = end - dir * (length * 0.15f) - perp * bow
+        val perp = if (length > 1f) {
+            Offset(-chord.y / length, chord.x / length) * sign
+        } else {
+            Offset.Zero
+        }
+        val q1 = start + (control - start) * 0.6f + perp * bow
+        val q2 = end + (control - end) * 0.6f - perp * bow
         val u = 1f - t
-        return start * (u * u * u) + p1 * (3f * u * u * t) + p2 * (3f * u * t * t) +
+        return start * (u * u * u) + q1 * (3f * u * u * t) + q2 * (3f * u * t * t) +
             end * (t * t * t)
     }
 
@@ -1186,8 +1185,13 @@ class EventHandler(
                         continue
                     }
                     if (now < thrustNextAt) {
-                        // 静止段：一个字节都不发。
-                        delay(Random.nextLong(IDLE_SPIN_MIN_MS, IDLE_SPIN_MAX_MS + 1))
+                        // 静止段：位置基本不动，但**仍然按面板频率上报**。
+                        // 真机触控在手指不动时依旧以 120Hz 报点，坐标带 <1px 噪声；
+                        // 「一个点都不发」在轨迹上就是一段空白，只有合成输入才这样。
+                        val nx = (Random.nextFloat() * 2f - 1f) * IDLE_NOISE_PX
+                        val ny = (Random.nextFloat() * 2f - 1f) * IDLE_NOISE_PX
+                        joystickMotion.jitter(pointerId, mask, baseTarget + Offset(nx, ny))
+                        delay(IDLE_NOISE_STEP_MS)
                         continue
                     }
                     // A1：一次「微调动作」= 3–8 帧连续小摆动，而不是一帧跳变。
@@ -2899,9 +2903,18 @@ class EventHandler(
         const val LIFT_GAP_MIN_MS = 18L
         const val LIFT_GAP_RANGE_MS = 22L
 
-        /** 长期按住时的静止段：0.4–1.6s 一个字节都不发。 */
+        /** 长期按住时的静止段：0.4–1.6s。 */
         const val THRUST_IDLE_MIN_MS = 400L
         const val THRUST_IDLE_MAX_MS = 1600L
+
+        /**
+         * 静止段的上报节奏与噪声。
+         *
+         * 真机面板 120Hz 持续上报，手指不动时坐标仍会在 ±0.4px 内抖动。
+         * 完全不上报会让轨迹在「按住不动」的区间里留出空白。
+         */
+        const val IDLE_NOISE_STEP_MS = 8L
+        const val IDLE_NOISE_PX = 0.4f
 
         /** 静止段之后单次推力调整的倍率范围（相对意图半径）。 */
         const val THRUST_MIN_SCALE = 0.95f
