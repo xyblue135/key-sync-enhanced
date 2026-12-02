@@ -26,7 +26,9 @@
 #include <linux/input.h>
 #include <linux/uinput.h>
 
-#define MAX_SLOTS 10
+/* 16 个 slot，与上层 EventManager 的 maxPointers 一致。
+   旧值 10 会让「同时按住的按键数超过 10」时新触点被静默丢弃（表现为某个键偶尔不响应）。 */
+#define MAX_SLOTS 16
 
 static int fd = -1;
 /* slot -> 逻辑触点 id；-1 表示该 slot 空闲 */
@@ -99,10 +101,15 @@ static int create_device(const char *name, int max_x, int max_y) {
 
     struct uinput_setup usetup;
     memset(&usetup, 0, sizeof(usetup));
-    usetup.id.bustype = BUS_VIRTUAL;
-    usetup.id.vendor = 0x1234;
-    usetup.id.product = 0x5678;
-    usetup.id.version = 1;
+    /* 与真实面板对齐（本机 fts_ts 实测 bus=0x001c vendor=0x0000 product=0x0000
+       version=0x0000）。uinput 示例代码的默认值 bus=0x0006/0x1234/0x5678 是一个
+       公开可见的「我是软件模拟」标签：InputDevice.getVendorId()/getProductId()
+       是普通公开 API，枚举一遍输入设备就能看到。bus 0x1c = BUS_SPI，真实触摸屏
+       走 SPI 很常见。 */
+    usetup.id.bustype = 0x001c;
+    usetup.id.vendor = 0x0000;
+    usetup.id.product = 0x0000;
+    usetup.id.version = 0x0000;
     const char *use_name = (name && name[0]) ? name : "keytap";
     strncpy(usetup.name, use_name, UINPUT_MAX_NAME_SIZE - 1);
 
@@ -128,21 +135,45 @@ static void destroy_device(void) {
     }
 }
 
-/* 把当前帧的触点集合写入内核：新增按下、坐标变化、消失抬起。 */
+/* 把当前帧的触点集合写入内核：新增按下、坐标变化、消失抬起。
+ *
+ * 顺序很关键：**先抬起已经消失的触点，再新增**。
+ * 旧实现把「抬起」放在最后，于是同一帧里「C 抬起 + H 按下」时，上层还没发出释放帧，
+ * 新触点就可能拿到刚空出来的 slot；内核只看到这个 slot 的坐标从 C 跳到了 H，
+ * 判定为同一根手指移动——轨迹上就是一条跨越屏幕的长线。
+ * 先抬后按可以让每次新增都拿到 tracking_id 全新的 slot。
+ */
 static void apply_frame(const int *ids, const int *xs, const int *ys, int count) {
     int used[MAX_SLOTS];
     for (int i = 0; i < MAX_SLOTS; i++) used[i] = 0;
 
-    /* 1. 先把仍存在的触点在原 slot 上更新坐标 */
+    /* 1. 标记本帧仍然存在的触点占用的 slot */
+    for (int i = 0; i < count; i++) {
+        for (int s = 0; s < MAX_SLOTS; s++) {
+            if (slot_owner[s] == ids[i]) { used[s] = 1; break; }
+        }
+    }
+
+    /* 2. 抬起已消失的触点（必须排在新增之前，见函数头注释） */
+    for (int s = 0; s < MAX_SLOTS; s++) {
+        if (slot_owner[s] != -1 && !used[s]) {
+            emit(EV_ABS, ABS_MT_SLOT, s);
+            emit(EV_ABS, ABS_MT_TRACKING_ID, -1);
+            slot_owner[s] = -1;
+            slot_x[s] = -1;
+            slot_y[s] = -1;
+        }
+    }
+
+    /* 3. 更新仍存在的触点坐标 */
     for (int i = 0; i < count; i++) {
         for (int s = 0; s < MAX_SLOTS; s++) {
             if (slot_owner[s] == ids[i]) {
-                used[s] = 1;
                 /* 内核会去重未变化的坐标，这里主动跳过以减少无效写入 */
                 if (slot_x[s] != xs[i] || slot_y[s] != ys[i]) {
                     emit(EV_ABS, ABS_MT_SLOT, s);
-                    if (slot_x[s] != xs[i]) emit(EV_ABS, ABS_MT_POSITION_X, xs[i]);
-                    if (slot_y[s] != ys[i]) emit(EV_ABS, ABS_MT_POSITION_Y, ys[i]);
+                    emit(EV_ABS, ABS_MT_POSITION_X, xs[i]);
+                    emit(EV_ABS, ABS_MT_POSITION_Y, ys[i]);
                     slot_x[s] = xs[i];
                     slot_y[s] = ys[i];
                 }
@@ -151,7 +182,7 @@ static void apply_frame(const int *ids, const int *xs, const int *ys, int count)
         }
     }
 
-    /* 2. 新出现的触点找空 slot 按下 */
+    /* 4. 新出现的触点找空 slot 按下 */
     for (int i = 0; i < count; i++) {
         int found = 0;
         for (int s = 0; s < MAX_SLOTS; s++) {
@@ -171,17 +202,6 @@ static void apply_frame(const int *ids, const int *xs, const int *ys, int count)
                 used[s] = 1;
                 break;
             }
-        }
-    }
-
-    /* 3. 本帧不存在的触点抬起 */
-    for (int s = 0; s < MAX_SLOTS; s++) {
-        if (slot_owner[s] != -1 && !used[s]) {
-            emit(EV_ABS, ABS_MT_SLOT, s);
-            emit(EV_ABS, ABS_MT_TRACKING_ID, -1);
-            slot_owner[s] = -1;
-            slot_x[s] = -1;
-            slot_y[s] = -1;
         }
     }
 

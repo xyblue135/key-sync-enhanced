@@ -1295,14 +1295,16 @@ fun SettingsScreen(
                                 )
                             }
                             Slider(
-                                value = wasdCenterJitterPx.toFloat().coerceIn(0f, 40f),
-                                valueRange = 0f..40f,
-                                steps = 39,
+                                value = wasdCenterJitterPx.toFloat().coerceIn(0f, 160f),
+                                valueRange = 0f..160f,
+                                steps = 31,
                                 onValueChange = { onSetWasdCenterJitterPx(it.roundToInt()) }
                             )
                             Text(
-                                "默认 8px。松手回中不会每次都落在同一个像素，而是在这个圆内随机取点；" +
-                                    "编辑映射时会在摇杆中心画出对应的圆圈，0 表示严格回到中心。",
+                                "默认 8px。疾跑松手后触点收回的位置不会每次都落在同一个像素，" +
+                                    "而是在这个**圆形区域**内均匀取点（面积均匀，不是聚在中心）；" +
+                                    "编辑映射时会在摇杆中心画出对应的圆圈，0 表示严格回到中心。" +
+                                    "想看出均匀铺开的形态，把它调到 40–80px。",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

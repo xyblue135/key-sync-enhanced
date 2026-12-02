@@ -165,6 +165,12 @@ class EventManagerImpl(
             // Copy next pointer
             propsArray[i].copyFrom(propsArray[i + 1])
             coordsArray[i].copyFrom(coordsArray[i + 1])
+            // prevX/prevY 必须跟着一起前移：它们存的是"上一帧第 i 个 slot 的坐标"，
+            // 给 MOVE 补历史采样点时用来插值。只前移 props/coords 会让历史点从
+            // **另一个触点**的位置插值过来——快速连按两个相距很远的按钮时，
+            // 轨迹上就会出现一条跨越屏幕的连线。
+            prevX[i] = prevX[i + 1]
+            prevY[i] = prevY[i + 1]
 
             logicalIds[i] = logicalIds[i + 1]
             val nextId = logicalIds[i]

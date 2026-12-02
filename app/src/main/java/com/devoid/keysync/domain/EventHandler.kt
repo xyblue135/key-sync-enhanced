@@ -1517,12 +1517,25 @@ class EventHandler(
             else -> 0
         }
         val directionMask = vertical or horizontal
+        // 「松手是否回中」只在**疾跑**下才有意义：疾跑的触点被推到摇杆外圈，
+        // 松手时把手指收回来再抬起，才不会在下一帧从屏幕边缘重新起拖。
+        // 普通移动（W / 单个方向 / WA、WD 这类复合）松手就是真的松手——直接抬指，
+        // 不画那 80ms 的收回弧线。旧实现对所有情况都回中，平时走动时轨迹里每次
+        // 松开都会多出一段朝中心的连线，既多余也不像人手。
+        val wasSprinting = joystickMotion.activeMask and MASK_SPRINT != 0
         if (directionMask == 0) {
             stopWasdJitter()
             stopWasdTransition()
-            // 松开所有方向键不立刻抬指：先用 80ms 把触点收向中心再 UP。
-            // 期间若按下新方向，会取消回中并从当前位置接弧，避免「回中心再出发」。
-            startWasdReturnToCenter(pointerId)
+            if (wasSprinting) {
+                // 松开所有方向键不立刻抬指：先用几步把触点收向中心再 UP。
+                // 期间若按下新方向，会取消回中并从当前位置接弧，避免「回中心再出发」。
+                startWasdReturnToCenter(pointerId)
+            } else {
+                wasdReturnJob?.cancel()
+                wasdReturnJob = null
+                // 普通移动：直接放开触摸，不回中。
+                joystickMotion.update(pointerId, 0, Offset.Zero, Offset.Zero)
+            }
             return
         }
         wasdReturnJob?.cancel()
@@ -2141,11 +2154,11 @@ class EventHandler(
      */
     private fun randomLandingPoint(
         fallback: Offset = aimCenter,
-        direction: Offset = Offset.Zero,
+        @Suppress("UNUSED_PARAMETER") direction: Offset = Offset.Zero,
     ): Offset {
         val polygon = landingAreaPolygon
         val half = landingAreaHalfSize
-        var point = if (polygon.size >= 3) {
+        val point = if (polygon.size >= 3) {
             // 用户手绘的回中范围：在多边形内均匀取点。
             AreaMath.randomPoint(polygon)
         } else if (half > 0.5f) {
@@ -2155,17 +2168,11 @@ class EventHandler(
                 c.y + (Random.nextFloat() * 2f - 1f) * half
             )
         } else fallback
-        // 朝溢出方向的反方向偏移：向左转时落到右侧，可用行程接近整个直径，
-        // 回中次数大约减半。落点尽量靠对侧边缘，单次回中能换来最长的连续行程。
-        val length = direction.getDistance()
-        if (length > 1f) {
-            val unit = direction / length
-            val areaHalf = mouseAreaHalfSize
-            if (areaHalf > 0f) {
-                val bias = areaHalf * aimRecenterMode.landingBiasRatio(Random.nextFloat())
-                point -= unit * bias
-            }
-        }
+        // 旧实现会朝「溢出方向的反方向」偏置 78%–90% 半宽，好处是单次回中能换来
+        // 最长的连续行程（回中次数减半），代价是落点全挤在回中区域的一侧——
+        // 回放时能明显看出来只是回中区域里的一个子区域，而且形态不均匀。
+        // 现在改为**在整个回中区域内均匀落点**：既符合「手指随手一放」的真实形态，
+        // 回放里也是一个铺满的、密度均匀的圆/方区域。
         return clampAimToBounds(point)
     }
 
@@ -2650,8 +2657,9 @@ class EventHandler(
         /** 普通移动的推力在基准之上随机上浮 0–8%（再乘「WASD 晃动」系数）。 */
         const val WALK_VARIATION_RANGE = 0.08f
 
-        /** 普通按钮按压随机：最多偏到按钮直径的 18%（半径 36%），确保仍在判定区内。 */
-        const val KEY_JITTER_SAFE_FRACTION = 0.18f
+        /** 普通按钮按压随机：最多偏到按钮边长的 40%（即覆盖到遮罩边缘附近），
+         *  同时仍留 8% 内边距，保证不会点出按钮判定区。 */
+        const val KEY_JITTER_SAFE_FRACTION = 0.40f
         /** 按钮尺寸未知时的兜底最大随机半径（px）。 */
         const val KEY_JITTER_FALLBACK_PX = 8f
 

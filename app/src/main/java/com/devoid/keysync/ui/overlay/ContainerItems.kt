@@ -15,7 +15,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +39,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.devoid.keysync.R
 
+/** 按键遮罩形状：轻圆角方形。落点按方形遮罩均匀分布，视觉上更贴合；
+ *  绘制上只是矩形裁剪，比圆形路径更省（见 LandingAnchor 的 square 参数）。 */
+private val KeyShape = RoundedCornerShape(6.dp)
+
 
 @Composable
 fun CircularTextField(
@@ -49,8 +54,8 @@ fun CircularTextField(
     Box(
         modifier = modifier
             .size(50.dp)
-            .clip(CircleShape)
-            .border(width = 1.dp, color = borderColor, CircleShape)
+            .clip(KeyShape)
+            .border(width = 1.dp, color = borderColor, KeyShape)
             .clickable(enabled = onClick != null, onClick = { onClick?.invoke() })
             .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.5f))
 
@@ -83,8 +88,8 @@ fun IconKey(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(CircleShape)
-                .border(1.dp, borderColor, CircleShape)
+                .clip(KeyShape)
+                .border(1.dp, borderColor, KeyShape)
                 .background(background.copy(alpha = 0.5f))
                 .clickable (enabled = onClick!=null, onClick = onClick?:{}),
             contentAlignment = Alignment.Center
@@ -224,8 +229,8 @@ fun WASDKeysGroup(
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
-                .clip(CircleShape)
-                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), CircleShape)
+                .clip(KeyShape)
+                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), KeyShape)
                 .background(Color.Black.copy(alpha = 0.1f))
                 .padding(8.dp)
         ) {

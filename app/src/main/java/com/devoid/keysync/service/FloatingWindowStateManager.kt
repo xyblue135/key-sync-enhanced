@@ -545,7 +545,7 @@ class FloatingWindowStateManager @Inject constructor(
                     .coerceIn(0, 800)
             wasdCenterJitterPx.value =
                 (dataStoreManager.getInt(DataStoreManager.WASD_CENTER_JITTER_PX).first() ?: 8)
-                    .coerceIn(0, 40)
+                    .coerceIn(0, WASD_CENTER_MAX_PX)
             aimRecenterIntervalMs.value =
                 (dataStoreManager.getInt(DataStoreManager.AIM_RECENTER_INTERVAL_MS).first() ?: 50)
                     .coerceIn(0, 120)
@@ -889,6 +889,9 @@ class FloatingWindowStateManager @Inject constructor(
     }
 
     private companion object {
+        /** WASD 回中圆形区域半径上限（px）。 */
+        const val WASD_CENTER_MAX_PX = 160
+
         /** 鼠标断点阈值默认值；用户可在设置页的高级项里调整（全局）。 */
         const val DEFAULT_MOUSE_JUMP_THRESHOLD_PX = 240
         /** F 交互后允许左键唤出光标的窗口（ms）默认值。 */
@@ -2703,7 +2706,7 @@ class FloatingWindowStateManager @Inject constructor(
     }
 
     fun setWasdCenterJitterPx(value: Int) {
-        val clamped = value.coerceIn(0, 40)
+        val clamped = value.coerceIn(0, WASD_CENTER_MAX_PX)
         wasdCenterJitterPx.value = clamped
         eventHandler.wasdCenterJitterPx = clamped.toFloat()
         scope.launch { dataStoreManager.save(DataStoreManager.WASD_CENTER_JITTER_PX, clamped) }

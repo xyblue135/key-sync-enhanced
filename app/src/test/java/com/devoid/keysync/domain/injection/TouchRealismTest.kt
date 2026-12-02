@@ -3,6 +3,7 @@ package com.devoid.keysync.domain.injection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
 
@@ -127,14 +128,22 @@ class TouchRealismTest {
         val anchor = LandingAnchor(Random(29))
         val radius = 30f
         val points = (1..300).map { anchor.offset(key = 1, maxRadius = radius) }
-        assertTrue(points.all { sqrt(it.x * it.x + it.y * it.y) <= radius + 0.01f })
+        // 方形按钮：两个轴各自不超过半边长，也就是整个遮罩都可达。
+        assertTrue(points.all { abs(it.x) <= radius + 0.01f && abs(it.y) <= radius + 0.01f })
 
-        // 真人重复按同一按钮：落点方差远小于"每次均匀撒满按钮"。
+        // 真人重复按同一按钮：落点方差仍应低于"每次在方形内均匀撒满"。
         val meanX = points.map { it.x }.average()
         val meanY = points.map { it.y }.average()
         val variance = points.sumOf { (it.x - meanX) * (it.x - meanX) + (it.y - meanY) * (it.y - meanY) } / points.size
-        val uniformVariance = radius * radius / 2f
-        assertTrue("落点方差 $variance 未低于均匀采样 $uniformVariance", variance < uniformVariance * 0.5f)
+        // 方形均匀采样：每轴方差 R²/3，两轴合计 2R²/3。
+        val uniformVariance = radius * radius * 2f / 3f
+        assertTrue("落点方差 $variance 未低于均匀采样 $uniformVariance", variance < uniformVariance * 0.6f)
+
+        // 同时也不能退化成一个针尖：必须覆盖到遮罩外圈才有"均匀铺开"的观感。
+        val farPoints = points.count {
+            abs(it.x) > radius * 0.5f || abs(it.y) > radius * 0.5f
+        }
+        assertTrue("落点没有覆盖到外圈：$farPoints/300", farPoints > 60)
     }
 
     @Test fun differentKeysGetIndependentAnchors() {

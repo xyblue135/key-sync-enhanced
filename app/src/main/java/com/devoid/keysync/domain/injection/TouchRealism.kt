@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Offset
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.ln
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -224,45 +223,73 @@ class LandingAnchor(private val random: Random = Random.Default) {
         anchors.clear()
     }
 
-    /** 返回本次按压相对按钮中心的偏移，长度不超过 [maxRadius]。 */
-    fun offset(key: Int, maxRadius: Float): Offset {
+    /**
+     * 返回本次按压相对按钮中心的偏移。
+     *
+     * [square] = true 时按**方形**按钮处理：|x|、|y| 各自不超过 [maxRadius]
+     * （也就是整个按钮遮罩都被覆盖到）。旧实现只按圆形裁剪，落点永远落在按钮
+     * 内切圆里，看起来像"按钮里的一个子区域"，而且离边缘总是差一截。
+     */
+    fun offset(key: Int, maxRadius: Float, square: Boolean = true): Offset {
         if (maxRadius <= 0f) return Offset.Zero
-        val anchor = anchors.getOrPut(key) { seedAnchor(maxRadius) }
-        // 锚点缓慢游走：每次按压在 2% 安全半径的尺度上随机走动，几百次按压才
-        // 会明显换位置。走得太快等于退回"每次重新撒点"。
-        val step = maxRadius * 0.02f
+        val anchor = anchors.getOrPut(key) { seedAnchor(maxRadius, square) }
+        // 锚点缓慢游走：每次按压走 6% 的尺度，几十次按压才会明显换位置。
+        // 旧值 2% 太慢，几百次按压都还停在同一个点上，回放里就是一个不动的针尖。
+        val step = maxRadius * 0.06f
         val angle = random.nextFloat() * (2 * PI).toFloat()
         anchor[0] += cos(angle) * step * random.nextFloat()
         anchor[1] += sin(angle) * step * random.nextFloat()
-        clampToRadius(anchor, maxRadius)
+        clampTo(anchor, maxRadius, square)
 
-        // 按压内抖动：Rayleigh 半径，多数点贴近锚点，保留少量长尾。
-        val sigma = maxRadius * 0.22f
-        val u = random.nextFloat().coerceAtLeast(1e-4f)
-        val r = (sigma * sqrt(-2f * ln(u))).coerceAtMost(maxRadius * 0.5f)
-        val jitterAngle = random.nextFloat() * (2 * PI).toFloat()
-        var x = anchor[0] + r * cos(jitterAngle)
-        var y = anchor[1] + r * sin(jitterAngle)
-        val distance = sqrt(x * x + y * y)
-        if (distance > maxRadius) {
-            val scale = maxRadius / distance
-            x *= scale
-            y *= scale
+        // 按压内抖动：近似高斯，σ = 30% 半宽。旧值 22% 且上限 50% 半径，
+        // 导致落点集中在内圈；现在允许落到遮罩边缘。
+        val sigma = maxRadius * 0.30f
+        var x = anchor[0] + gaussian() * sigma
+        var y = anchor[1] + gaussian() * sigma
+        if (square) {
+            x = x.coerceIn(-maxRadius, maxRadius)
+            y = y.coerceIn(-maxRadius, maxRadius)
+        } else {
+            val distance = sqrt(x * x + y * y)
+            if (distance > maxRadius) {
+                val scale = maxRadius / distance
+                x *= scale
+                y *= scale
+            }
         }
         return Offset(x, y)
     }
 
     /**
-     * 首次按压某个按钮时给它的固定手感偏移（圆盘内均匀采样，半径 55%）。
-     * 真人对每个按钮都有一个固定的"够得着"的位置，之后只是缓慢漂移。
+     * 首次按压某个按钮时给它的固定手感偏移。
+     *
+     * 真人对每个按钮都有一个固定的"够得着"的位置，之后只是缓慢漂移；这里在
+     * 按钮范围内均匀取点（方形按面积均匀），之后由 [offset] 慢慢游走。
      */
-    private fun seedAnchor(maxRadius: Float): FloatArray {
+    private fun seedAnchor(maxRadius: Float, square: Boolean): FloatArray {
+        if (square) {
+            return floatArrayOf(
+                (random.nextFloat() * 2f - 1f) * maxRadius * 0.7f,
+                (random.nextFloat() * 2f - 1f) * maxRadius * 0.7f,
+            )
+        }
         val radius = maxRadius * 0.55f * sqrt(random.nextFloat())
         val angle = random.nextFloat() * (2 * PI).toFloat()
         return floatArrayOf(radius * cos(angle), radius * sin(angle))
     }
 
-    private fun clampToRadius(anchor: FloatArray, maxRadius: Float) {
+    /** 近似标准正态（三次均匀之和，误差在 1% 以内，够用且不引入依赖）。 */
+    private fun gaussian(): Float {
+        val u = random.nextFloat() + random.nextFloat() + random.nextFloat() - 1.5f
+        return u * 1.1547f
+    }
+
+    private fun clampTo(anchor: FloatArray, maxRadius: Float, square: Boolean) {
+        if (square) {
+            anchor[0] = anchor[0].coerceIn(-maxRadius, maxRadius)
+            anchor[1] = anchor[1].coerceIn(-maxRadius, maxRadius)
+            return
+        }
         val distance = sqrt(anchor[0] * anchor[0] + anchor[1] * anchor[1])
         if (distance > maxRadius) {
             val scale = maxRadius / distance
