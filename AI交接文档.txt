@@ -1,6 +1,6 @@
 ================================================================================
 AI 交接文档 —— KeySync Enhanced（屏幕助手 / 三角洲行动 键鼠映射）
-最后更新：2026-12-02 22:40（版本 5.5.1-android16）
+最后更新：2025-12-03（版本 5.5.15-android16；WASD 子系统见附录 C）
 本文档写给「下一个接手这个项目的 AI」。读完这一页你应该知道：用户要什么、
 现在做到哪、哪些是红线、下一步该动哪。
 ================================================================================
@@ -63,7 +63,7 @@ minSdk 29，targetSdk 36
   3) 高级功能是否也需要增强隐蔽性（他自己会盯着轨迹图看）
 
 
-四、现在的状态（截至 5.5.0）
+四、现在的状态（截至 5.5.15）
 --------------------------------------------------------------------------------
 4.1 已验证可用的链路
     Shizuku bindUserService
@@ -317,5 +317,268 @@ minSdk 29，targetSdk 36
 
 记住这个项目的判断标准：**不只是"能不能用"，而是"读起来像不像人手"**。
 每加一个连续重复的行为，先问它会不会形成一条 σ=0 的判据。
+
+================================================================================
+
+================================================================================
+附录 C：WASD 摇杆子系统交接（给专门解决 WASD 问题的 AI）
+最后更新：2025-12-03 · 对应版本 5.5.15-android16
+================================================================================
+
+【0】先看这三句
+--------------------------------------------------------------------------------
+1. 摇杆是**固定摇杆**语义：游戏读的是触点相对"摇杆中心"的位移，不是绝对位置。
+   一次按下的动作永远是「在出发点 DOWN → MOVE 到方向点」，位移量决定走/跑。
+2. 所有位置类改动都必须遵守：**只发 MOVE，绝不 reanchor**（重新 DOWN 会打断
+   连发/开火，并让游戏看到"摇杆回中再按下"的顿挫）。唯一例外见第 6 节的反向切换。
+3. 触点位置是**绝对定位**（transFormGesture）。一旦某次更新把触点从 A 直接放到 B，
+   轨迹上就会画出一条 A→B 的直线——这是本子系统最容易踩的坑，已经因此出过两次
+   线上问题（见第 11 节）。
+
+
+【1】数据流（从物理按键到内核事件）
+--------------------------------------------------------------------------------
+FloatingBubbleService 的 View.setOnKeyListener
+  → FloatingWindowStateManager.onKeyEvent(KeyEvent)
+  → EventHandler.handleKeyEvent(event)
+      ├─ keyToWasdMask(keyCode) → wasdBit   (W=1 A=2 S=4 D=8)
+      ├─ keyToSprintMask(keyCode) → Shift
+      ├─ wasdMask = wasdMask or/and-not bit
+      ├─ handleWasd(pointerIds[KEYCODE_WASD])
+      └─ 目标点 → JoystickMotion.update/jitter
+  → EventInjectorImpl（串行注入协程 + MOVE 合并 + InjectionPacer）
+  → ShizukuSystemServerAPi.injector
+      ├─ uinput 可用 → UinputDaemon.sendFrame(全量触点帧)
+      └─ 否则        → IInputManager.injectInputEvent(MotionEvent)
+
+坐标链：屏幕像素 → UinputDaemon.toPanelSpace()（按屏幕旋转做逆变换 + 换算成
+面板 raw 0..119999 / 0..260799）→ keytap.c 写 /dev/uinput。
+
+相关文件：
+  domain/EventHandler.kt          —— 全部 WASD 逻辑（handleWasd / 过渡 / 抖动 / 回中）
+  domain/JoystickMotion.kt        —— 摇杆触点状态机（update / jitter / finishMove）
+  domain/WasdScribblePath.kt      —— Catmull-Rom 乱线路径生成
+  domain/WasdTransitionPlan.kt    —— 过渡步数与时间对齐
+  domain/MovementGeometry.kt      —— sprintOffset（疾跑椭圆投影）
+  domain/EventHandler.kt: putWasdEntries() —— 8 向 + 疾跑档的目标点表
+  ui/overlay/FloatingWindow.kt    —— WASD 齿轮面板（参数配置 UI）
+
+
+【2】8 向模型与目标点表
+--------------------------------------------------------------------------------
+wasdMap 是 Map<Int, KeyMap>，key 是方向位掩码：
+
+  MASK_W=1  MASK_A=2  MASK_S=4  MASK_D=8  MASK_SPRINT=1<<9(512)
+
+普通档（putWasdEntries 写入）：
+  W / A / S / D / W+A / W+D / S+A / S+D
+疾跑档（同一函数，位置由 sprintOffset 投到椭圆上）：
+  W / A / D / W+A / W+D / S+A / S+D   （纯 S 没有疾跑档：SprintGate 会拦）
+
+⚠ SprintGate（domain/SprintGate.kt）：
+   allowed(backwardHeld) = !backwardHeld && !cancelled
+   按下 S 会把 cancelled 置 true，Shift 按下时复位。
+   所以"按住 S 再按 Shift"不会疾跑，这是设计，不是 bug。
+
+⚠ 目标点不在表里时是**静默回落**：
+   effectiveMask = if (wasdMap.containsKey(requestedMask)) requestedMask else directionMask
+   漏一个组合不会报错，只会"Shift 按了没反应"。5.5.15 就是漏了 S+A / S+D 的疾跑
+   条目才出现"某些斜向不疾跑"。以后加方向务必两边都加。
+
+方向解析（handleWasd 开头）：先解析对立方向
+  同时按 W+S 或 A+D 时取"最后按下的那个"，不当作中立——否则 A→D 交替会出现
+  "松开回中再从原点按下"的瞬移。
+
+
+【3】一次按下的完整时间线
+--------------------------------------------------------------------------------
+t0  按下 W（或与已有方向组合）
+    ├─ pressVariationMask 变化 → 重新采样：
+    │    pressVariation    普通 1.00–1.08（× swayFactor）、疾跑 1.00–1.12
+    │    pressLandingScale 0.97–1.05（普通）/ 0.97–1.035（疾跑）
+    │    pressLandingAngle ±1.8°（普通）/ ±2.5°（疾跑）
+    │    pressAngleJitter  ±wasdAngleJitterDeg（默认 4°）
+    │    noteWasdSwayAnchor() 把晃动衰减计时归零
+    ├─ target = center + rotate(delta, pressAngleJitter + pressLandingAngle)
+    │    delta = (方向点 − center) × pressVariation × pressLandingScale × wasdRangeScale
+    │    最后 clampToScreen()
+    ├─ startPoint = randomPressStart(center, target)
+    │    = center − 方向单位 × wasdStartBiasPx（默认 30% 摇杆半径）
+    │      + 回中圆内均匀抖动（默认 15% 摇杆半径）
+    │      + 偏置方向 ±25° 随机扰动
+    └─ 过渡动画 60ms（可调 40–200ms），smoothstep 缓动 + 端点圆化
+
+t0+60ms  到位 → 进入"乱线驻留"
+
+按住期间（WasdScribblePath 循环，步长 = inputSampleStepMs，120Hz 时 8ms）：
+    幅度 = 摇杆半径 × (0.05 + 0.50 × sway)
+    sway = 全局"乱线幅度"滑杆(1–100) × 该方向系数(默认 W=45%) × 时间衰减包络
+    衰减包络 = exp(−t / 1.2s)，4.2s 后归零；换向或重新按下时重置
+    衰减过程中整条乱线按比例朝意图点收缩（不是突然停）
+
+乱线归零后（长期按住阶段）：
+    静止 0.4–1.6s（期间按面板频率上报 ±0.4px 噪声）
+      → 一次 3–7 帧的连续微调（sin 包络，法向 1–3.5px + 半径 ×0.95–1.05）
+      → 再静止……
+
+松开：
+    只有**疾跑**松手才回中（贝塞尔收向中心 + 随机落点，见第 6 节）
+    普通移动直接放开触摸，不画收回弧线
+
+
+【4】换向过渡：三种形态、五种走法
+--------------------------------------------------------------------------------
+startWasdTransition(pointerId, mask, center, start, end) 的选路规则：
+
+  turn = 起终点方向夹角；OPPOSITE_TURN_RAD = 2.09（≈120°）
+  useArc = 有半径 && turn ≥ 0.6rad && 不是反向
+  反向（A↔D / W↔S）随机抽走法（pickOppositeRoute）：
+      LIFT       30%  抬指重按：mask=0 释放触点，18–40ms 后在新出发点按下
+      CROSS      25%  穿心浅弧，bowRatio 6%–16% 弦长
+      NEAR_LINE  45%  接近直线，bowRatio 1%–5% 弦长
+  非反向：45% 概率走 NEAR_LINE（1%–6%），其余按角度弯
+      starting   0.25–0.40   从近处起按
+      !hasRadius 0.38–0.52   从中心起按
+      else       0.22–0.42   Shift 推杆 / 同轴换向
+  贴外圈圆弧（arcPoint）只用于非反向的大角度换向。
+
+所有非 arc 路径都走 roundedCurvePoint()：三次贝塞尔 + 端点横向 2–5px 偏移，
+让端点切向偏转约 10°，避免和下一条路径接成尖角。
+
+步数由 WasdTransitionPlan.steps(duration, pathLength, stepMs) 决定，按绝对时间点
+对齐（dueTimeMs），不为凑步数拉长总时长。
+
+⚠ 已删除的走法：RIM（贴外圈绕行）。从 A 沿半径 R 绕半圈到 D 在轨迹上就是半个
+   大圆，反复反向几次会叠成完整圆环——不要加回来。
+
+
+【5】随机化的每一档
+--------------------------------------------------------------------------------
+pressVariation / pressLandingScale / pressLandingAngle   每次换向重采样
+pressAngleJitter       ±wasdAngleJitterDeg（0–20°，默认 4°）
+wasdStartBiasPx        起点反向偏置（0–100% 摇杆半径，默认 30%）+ ±25° 扰动
+wasdCenterJitterPx     回中/出发圆半径（0–150% 摇杆半径，默认 15%）
+wasdRangeScale         推程倍数（0.3–2.0，默认 1）
+wasdSwayW/A/S/D/Diagonal  每方向乱线系数（0–2，默认 W=45%，其余 100%）
+sway 衰减              SWAY_DECAY_TAU_MS=1200、SWAY_DECAY_CUT_MS=4200
+长期阶段               THRUST_IDLE 400–1600ms、微调 3–7 帧、THRUST 0.95–1.05
+输入节奏               inputSampleStepMs = 1000/刷新率（120Hz→8ms），
+                       见 domain/injection/InputCadence.kt
+
+
+【6】回中与"回中后补点"
+--------------------------------------------------------------------------------
+触发条件：directionMask == 0，且松开时 joystickMotion.activeMask 含 MASK_SPRINT。
+
+流程：贝塞尔从当前点收向 jitteredWasdCenter()（回中圆内面积均匀取点），4–7 步、
+      每步 14–34ms（IntervalSampler），最后 update(pointerId, 0, ...) 抬指。
+      之后若 wasdReleaseTap=true（默认），隔 60–140ms 在回中圆内再轻点一下
+      （tapExtraPoint，用 extraTap 号段），用于解除某些游戏的残留奔跑状态。
+
+看门狗：startWasdReturnToCenter 末尾挂 800ms 定时——若 joystickMotion.activeMask
+        仍是同一个 mask，强制抬指。用于兜住"回中动画被抢占/异常中止导致一直
+        保持疾跑"的线上问题（症状：跑一段时间后触点不再更新，松手也不回中）。
+
+⚠ 看门狗只认 mask 不变；若将来引入"同 mask 重新按下"的路径，要重新评估它会不会
+   误放新按下的触点。
+
+
+【7】齿轮面板（编辑态点 WASD 组的齿轮）
+--------------------------------------------------------------------------------
+字段存在 DraggableItem.WASDGroup，随预设保存：
+
+  angleJitterDeg      0–20    默认 4      方向随机偏移（8 向 → 连续角度）
+  startBiasPercent    0–100   默认 30     起按点朝反方向偏置（% 摇杆半径）
+  releaseTap          bool    默认 true   回中后补一次点触
+  centerJitterPercent 0–150   默认 15     回中/出发圆半径（% 摇杆半径）
+  rangeScale          0.3–2.0 默认 1.0    推程倍数
+  sprintForwardDistance / sprintSideDistance  疾跑距离（未设则用摇杆半径×1.5）
+
+读取入口：putWasdEntries()，每次 updateKeyMapping 写进 EventHandler 对应字段。
+布局未测量（摇杆半径取不到）时**保留上一次的值**，不要压成 0——那会让起按点
+退回"摇杆正中心一个像素"。齿轮面板有「恢复默认」。
+
+
+【8】当前仍存在的问题（给接手的人）
+--------------------------------------------------------------------------------
+① 8 向离散。wasdMap 只有 8 个方向点，角度偏移默认仅 ±4°，方向分布仍是 8 个尖峰。
+   检测器会把"多个固定方向反复切换"判成键盘。加大偏移会让 W 斜走并掉速度，
+   用户对"按 W 斜着走"非常敏感，需要找平衡点。
+
+② 外围轮廓固定。推程只在 0.97–1.13R 之间变，真人手是 0.6–1.0R。放宽会改变移动
+   速度手感，是唯一会真正影响操作的改动，必须用户实测。
+
+③ 段间速度不连续。每段过渡都是独立的 smoothstep（两端速度为 0），连续换向时
+   轨迹上是"走走停停"。彻底解决需要把换向做成连续路径规划器（相邻段共享切向
+   速度），改动大且影响跟手性。
+
+④ 回中卡死的**根因未确认**。5.5.15 只加了看门狗兜底。若再报，抓
+   logcat -s UinputDaemon 的 `frame ids=` 序列：看松手后是否出现过 `frame ids=[]`
+   （抬指帧）。没有就是上层没发，有就是游戏侧没认。
+
+⑤ WASD 与鼠标共用一条注入协程。5.5.12 把按住采样提到面板频率后，InjectionPacer
+   原来是全局 4ms，把鼠标事件一起往后推（表现为"鼠标很卡"）。5.5.14 改成按触点
+   独立 4ms + 全局 1ms。持续观察：若再反馈鼠标卡，先看 pacer 与
+   inputSampleStepMs 的关系，不要再去调 WASD 的几何。
+
+⑥ 检测器阈值未校准。它会同时把"长直线 / 固定方向 / 中心集中 / 轮廓固定 / 无微调"
+   判成键盘。建议让用户用真手指录一段同一游戏的操作做对照，否则是在猜一个
+   未知阈值的评分器。
+
+
+【9】红线（改 WASD 之前必读）
+--------------------------------------------------------------------------------
+1. jitter() 只发 MOVE、绝不 reanchor；update() 才管重锚。混用会复现"按住 Shift
+   跑步时向后顿一下"（README §6.1，本项目风险最高的 bug）。
+2. 任何"绝对定位"的位置更新，位移必须小。曾用 transFormGesture 每次跳到按钮内
+   随机点，结果按住时轨迹一秒一条横穿按钮的直线。
+3. 出发点的 DOWN 与过渡起点必须是**同一个坐标**，否则按下后第一帧会瞬移。
+4. 不允许在输入路径上加 delay/渐进/缓冲（例外：InjectionPacer 的时序整形；
+   回中动画是松开后的收尾动作，不在按下路径上）。
+5. 所有注入坐标必须 clampToScreen()。落点范围现在是整个按钮，贴边按钮不加夹取
+   会算出屏幕外坐标（人手做不到，是可检测特征）。
+6. 改 putWasdEntries 的方向表时，普通档与疾跑档两处都要改，漏了是静默失败。
+
+
+【10】调试手段
+--------------------------------------------------------------------------------
+adb logcat -s UinputDaemon          每条 frame ids=[...]：触点集合变化时打印
+adb logcat -s KeySyncInput          KEY code=... pointer=... 的映射
+adb logcat -s InjectionPacer|EventInjectorImpl   注入队列异常
+事件探针（debug 包）：app/src/debug/.../EventProbeActivity.kt
+                                    打印 devName / eventTime 延迟 / 历史点数
+轨迹录制与回放（应用内）：编辑态可录一段再看回放，最直观
+dumpsys input                       确认虚拟触摸屏只存在一个（vendor 0x1234 计数=1）
+
+
+【11】改动历史（WASD 相关，全部已推送）
+--------------------------------------------------------------------------------
+5.4.2  uinput 全链路接通（deviceId / 延迟 / 历史点与真实手指对齐）
+5.4.6  按 action 过滤触点帧，修复独立按键之间画线（ACTION_UP 仍含抬起触点）
+5.5.2  轮盘改不规则闭合曲线；设备标识伪装（bus=0x001c vendor=0 product=0）
+5.5.4  回中/出发范围改成"摇杆半径百分比"
+5.5.5  起按的 DOWN 点不再固定在摇杆中心（JoystickMotion.update 增加 downPoint）
+5.5.6  反向切换改三种走法（LIFT/RIM/CROSS），消除四芒星
+5.5.7  新增 NEAR_LINE 25%，CROSS 深度收窄；轮盘改随机椭圆
+5.5.8  方向随机偏移可调（0–20°）；长期按住的静止段 + 推力微调
+5.5.9  删除 RIM（外圈绕行会叠成圆环）；起按点朝反方向偏置
+5.5.10 微调改连续 3–7 帧；偏置加 ±25° 扰动；端点圆化
+5.5.11 静止段按面板频率上报（原来完全不发点，轨迹出现空白）
+5.5.12 采样率跟随显示刷新率（InputCadence），三处共用
+5.5.13 HOLD 持键抖动改小步游走（修"按住随机闪直线"）；回中后补点
+5.5.14 InjectionPacer 按触点独立（修鼠标卡顿）；出屏夹取；光标模式屏蔽 WASD
+5.5.15 补齐 S+A / S+D 疾跑档；回中看门狗；形状圆/方可切；齿轮自适应；
+       编辑工具栏改为"显示/隐藏映射设置"
+
+
+【12】如果只想快速定位用户当前报的问题
+--------------------------------------------------------------------------------
+先问清楚这三件事再动代码：
+  a) 是"按下不生效"（方向/疾跑没触发）还是"手感不对"（轨迹/速度）？
+     前者查 putWasdEntries 的方向表与 SprintGate；后者查第 4/5 节。
+  b) 是一次性还是持续？持续性问题优先看 UinputDaemon 的 frame ids 序列。
+  c) 是否只在疾跑 / 光标模式 / 编辑态下出现？三者都有独立门控分支：
+     疾跑 → SprintGate + requestedMask；光标模式 → blockWasdInCursorMode；
+     编辑态 → 走另一条拖动路径，不经过 handleWasd。
 
 ================================================================================
