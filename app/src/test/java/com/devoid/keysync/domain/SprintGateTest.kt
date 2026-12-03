@@ -2,22 +2,26 @@ package com.devoid.keysync.domain
 import org.junit.Assert.*
 import org.junit.Test
 class SprintGateTest {
-    @Test fun backwardCancelsUntilShiftIsPressedAgain() {
-        val gate = SprintGate(); gate.shiftPressed()
-        assertTrue(gate.allowed(false))
-        gate.directionPressed(backward = true)
-        assertFalse(gate.allowed(true)); assertFalse(gate.allowed(false))
-        gate.shiftPressed(); assertTrue(gate.allowed(false))
+    @Test fun pureBackwardNeverSprints() {
+        val gate = SprintGate()
+        assertFalse(gate.allowed(backwardHeld = true, lateralHeld = false))
     }
+
     @Test fun forwardAndStrafePreserveSprint() {
-        val gate = SprintGate(); gate.shiftPressed()
-        repeat(3) {
-            gate.directionPressed(backward = false)
-            assertTrue(gate.allowed(false))
-        }
+        val gate = SprintGate()
+        assertTrue(gate.allowed(backwardHeld = false, lateralHeld = false))
+        assertTrue(gate.allowed(backwardHeld = false, lateralHeld = true))
     }
-    @Test fun shiftWhileBackwardHeldDoesNotSprintBackward() {
-        val gate = SprintGate(); gate.directionPressed(backward = true); gate.shiftPressed()
-        assertFalse(gate.allowed(true))
+
+    @Test fun backwardWithLateralSprints() {
+        val gate = SprintGate()
+        assertTrue(gate.allowed(backwardHeld = true, lateralHeld = true))
+    }
+
+    @Test fun releasingBackwardRestoresSprintWithoutShiftRepress() {
+        val gate = SprintGate()
+        assertFalse(gate.allowed(backwardHeld = true, lateralHeld = false))
+        // 松开 S 后，同一个 Shift 仍按住，应当立即恢复疾跑。
+        assertTrue(gate.allowed(backwardHeld = false, lateralHeld = false))
     }
 }

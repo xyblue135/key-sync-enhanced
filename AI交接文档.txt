@@ -1,6 +1,6 @@
 ================================================================================
 AI 交接文档 —— KeySync Enhanced（屏幕助手 / 三角洲行动 键鼠映射）
-最后更新：2025-12-03（版本 5.5.15-android16；WASD 子系统见附录 C）
+最后更新：2026-12-03（版本 5.5.16-android16；WASD 子系统见附录 C）
 本文档写给「下一个接手这个项目的 AI」。读完这一页你应该知道：用户要什么、
 现在做到哪、哪些是红线、下一步该动哪。
 ================================================================================
@@ -27,7 +27,7 @@ gh CLI：    已认证为 xyblue135，可直接 gh run list / gh release list
 应用名：    屏幕助手
 applicationId：com.mori.screenhelper     ← 故意中性化，README §1.0 有说明
 namespace：  com.devoid.keysync          ← 保持不动（决定源码路径与 R 类，不参与系统身份）
-当前版本：  5.5.1-android16 / versionCode 136
+当前版本：  5.5.16-android16 / versionCode 151
 minSdk 29，targetSdk 36
 
 ⚠ namespace 与 applicationId 不一致是**有意设计**。不要为了"整洁"去改 namespace，
@@ -322,7 +322,7 @@ minSdk 29，targetSdk 36
 
 ================================================================================
 附录 C：WASD 摇杆子系统交接（给专门解决 WASD 问题的 AI）
-最后更新：2025-12-03 · 对应版本 5.5.15-android16
+最后更新：2026-12-03 · 对应版本 5.5.16-android16
 ================================================================================
 
 【0】先看这三句
@@ -373,12 +373,16 @@ wasdMap 是 Map<Int, KeyMap>，key 是方向位掩码：
 普通档（putWasdEntries 写入）：
   W / A / S / D / W+A / W+D / S+A / S+D
 疾跑档（同一函数，位置由 sprintOffset 投到椭圆上）：
-  W / A / D / W+A / W+D / S+A / S+D   （纯 S 没有疾跑档：SprintGate 会拦）
+   W / A / D / W+A / W+D / S+A / S+D   （纯 S 没有疾跑档，由 SprintGate 拦）
 
-⚠ SprintGate（domain/SprintGate.kt）：
-   allowed(backwardHeld) = !backwardHeld && !cancelled
-   按下 S 会把 cancelled 置 true，Shift 按下时复位。
-   所以"按住 S 再按 Shift"不会疾跑，这是设计，不是 bug。
+⚠ SprintGate（domain/SprintGate.kt，5.5.16 起为无状态）：
+   allowed(backwardHeld, lateralHeld) = !backwardHeld || lateralHeld
+   只看**当前解析后的方向**：
+     - 纯 S               → 不疾跑（没有疾跑条目）
+     - S+A / S+D          → 疾跑（有疾跑条目）
+     - 松开 S             → 立即恢复疾跑，不需要重按 Shift
+   旧实现有 cancelled 闩锁：按过 S 就必须重按 Shift 才能恢复，导致 S+A / S+D、
+   甚至之后改按 W 都不疾跑，已在 5.5.16 删除。
 
 ⚠ 目标点不在表里时是**静默回落**：
    effectiveMask = if (wasdMap.containsKey(requestedMask)) requestedMask else directionMask
@@ -567,6 +571,9 @@ dumpsys input                       确认虚拟触摸屏只存在一个（vendo
 5.5.12 采样率跟随显示刷新率（InputCadence），三处共用
 5.5.13 HOLD 持键抖动改小步游走（修"按住随机闪直线"）；回中后补点
 5.5.14 InjectionPacer 按触点独立（修鼠标卡顿）；出屏夹取；光标模式屏蔽 WASD
+5.5.16 修复「碰过 S 就再也不疾跑」：SprintGate 去掉 cancelled 闩锁，改为只看当前
+       解析后的方向——纯 S 不疾跑，S+A / S+D 正常疾跑，松开 S 立即恢复，无需重按
+       Shift。
 5.5.15 补齐 S+A / S+D 疾跑档；回中看门狗；形状圆/方可切；齿轮自适应；
        编辑工具栏改为"显示/隐藏映射设置"
 

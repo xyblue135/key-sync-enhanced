@@ -1702,7 +1702,6 @@ class EventHandler(
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
                     if (!pressedKeyCodes.add(event.keyCode)) return true
-                    sprintGate.shiftPressed()
                     wasdMask = wasdMask or sprintBit
                     handleWasd(wasdPointerId)
                 }
@@ -1732,7 +1731,6 @@ class EventHandler(
                 // added latency.
                 if (pointerId != null) {
                     if (handlesAsWasd) {
-                        sprintGate.directionPressed(wasdBit == MASK_S)
                         wasdMask = wasdMask or wasdBit
                         wasdDirectionOrder.remove(wasdBit)
                         wasdDirectionOrder.addLast(wasdBit)
@@ -1813,7 +1811,12 @@ class EventHandler(
         wasdReturnJob?.cancel()
         wasdReturnJob = null
 
-        val sprintAllowed = sprintGate.allowed(wasdMask and MASK_S != 0)
+        // 疾跑只看「当前解析后的方向」：纯 S 不疾跑，S+A / S+D 允许疾跑；
+        // 松开 S 后立即恢复，不再需要重按 Shift。
+        val sprintAllowed = sprintGate.allowed(
+            backwardHeld = directionMask and MASK_S != 0,
+            lateralHeld = directionMask and (MASK_A or MASK_D) != 0,
+        )
         val requestedMask = directionMask or (if (sprintAllowed) wasdMask and MASK_SPRINT else 0)
         // Profiles with sprintScale <= 1 do not create sprint entries. Shift
         // should not freeze movement in that case; fall back to normal speed.
