@@ -226,6 +226,7 @@ class MainActivity : ComponentActivity() {
                         val wasdJitterMaxMs by viewModel.wasdJitterMaxMs.collectAsStateWithLifecycle()
                         val wasdSway by viewModel.wasdSway.collectAsStateWithLifecycle()
                         val inputReportHz by viewModel.inputReportHz.collectAsStateWithLifecycle()
+                        val blockWasdInCursor by viewModel.blockWasdInCursor.collectAsStateWithLifecycle()
                         val wasdSwayW by viewModel.wasdSwayW.collectAsStateWithLifecycle()
                         val wasdSwayA by viewModel.wasdSwayA.collectAsStateWithLifecycle()
                         val wasdSwayS by viewModel.wasdSwayS.collectAsStateWithLifecycle()
@@ -300,7 +301,9 @@ class MainActivity : ComponentActivity() {
                             wasdJitterMaxMs = wasdJitterMaxMs,
                             wasdSway = wasdSway,
                             inputReportHz = inputReportHz,
+                            blockWasdInCursor = blockWasdInCursor,
                             onSetInputReportHz = viewModel::setInputReportHz,
+                            onSetBlockWasdInCursor = viewModel::setBlockWasdInCursor,
                             wasdSwayW = wasdSwayW,
                             wasdSwayA = wasdSwayA,
                             wasdSwayS = wasdSwayS,

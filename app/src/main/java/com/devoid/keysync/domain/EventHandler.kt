@@ -581,6 +581,15 @@ class EventHandler(
     @Volatile
     var wasdReleaseTap = true
 
+    /**
+     * 光标模式下是否屏蔽 WASD / Shift。
+     *
+     * 唤起鼠标通常是为了点界面；此时手还放在键盘上，误触摇杆会让角色乱跑。
+     * 默认开启，可在设置里关闭。
+     */
+    @Volatile
+    var blockWasdInCursorMode = true
+
     /** 本次按压段的方向偏移（弧度），换向时重新采样一次，按住期间稳定。 */
     private var pressAngleJitter = 0f
 
@@ -652,9 +661,9 @@ class EventHandler(
      * 开关跟随「其他按键拟人化」，强度跟随全局滑杆；关掉时行为与旧版完全一致。
      */
     private fun scriptedLanding(position: Offset): Offset {
-        if (!keyHumanization || strengthFactor <= 0.001f) return position
+        if (!keyHumanization || strengthFactor <= 0.001f) return clampToScreen(position)
         val radius = SCRIPTED_LANDING_MAX_RADIUS_PX * strengthFactor
-        return position + landingAnchor.offset(scriptedAnchorKey(position), radius)
+        return clampToScreen(position + landingAnchor.offset(scriptedAnchorKey(position), radius))
     }
 
     /** 脚本触点的手感锚点身份键：同一个目标像素永远映射到同一个锚点。 */
@@ -1089,10 +1098,10 @@ class EventHandler(
     /** 在摇杆中心周围按面积均匀取一个点（圆内分布，不会挤在圆心）。 */
     private fun jitteredWasdCenter(center: Offset): Offset {
         val radius = wasdCenterJitterPx
-        if (radius <= 0.5f) return center
+        if (radius <= 0.5f) return clampToScreen(center)
         val distance = sqrt(Random.nextFloat()) * radius
         val angle = Random.nextFloat() * 2f * PI.toFloat()
-        return center + Offset(cos(angle) * distance, sin(angle) * distance)
+        return clampToScreen(center + Offset(cos(angle) * distance, sin(angle) * distance))
     }
 
     /** 起点/终点方向之间的夹角；从摇杆中心起按时按大角度处理（弯得更明显）。 */
@@ -1390,7 +1399,12 @@ class EventHandler(
     private fun humanizedMap(map: KeyMap): KeyMap {
         if (!keyHumanization || strengthFactor <= 0.001f) return map
         val j = jitterOffset(map)
-        return map.copy(position = map.position + j, end = map.end?.plus(j))
+        // 落点范围现在覆盖整个按钮，贴边的按钮加上抖动就会跑到屏幕外。
+        // 触点出现在屏幕边界之外是人手不可能做出的事，必须在注入前夹住。
+        return map.copy(
+            position = clampToScreen(map.position + j),
+            end = map.end?.let { clampToScreen(it + j) },
+        )
     }
 
 
@@ -1656,6 +1670,13 @@ class EventHandler(
         val sprintBit = keyToSprintMask(event.keyCode)
         val hasWasd = pointerIds.containsKey(KEYCODE_WASD)
         val handlesAsWasd = wasdBit != 0 && hasWasd
+        // 光标模式（`` ` `` 唤出鼠标）下可以选择不响应 WASD：用鼠标点界面时，
+        // 手还搭在键盘上很容易误触摇杆，角色会突然乱跑。只挡 WASD 与 Shift。
+        if ((wasdBit != 0 || sprintBit != 0) && hasWasd && blockWasdInCursorMode && !shootingMode) {
+            if (event.action == KeyEvent.ACTION_DOWN) pressedKeyCodes.add(event.keyCode)
+            else pressedKeyCodes.remove(event.keyCode)
+            return true
+        }
         val pointerIdKey = if (handlesAsWasd) KEYCODE_WASD else event.keyCode
         val pointerId = pointerIds[pointerIdKey]
 
@@ -1832,10 +1853,12 @@ class EventHandler(
             val sinA = sin(angle)
             center + Offset(delta.x * cosA - delta.y * sinA, delta.x * sinA + delta.y * cosA)
         }
-        val target = if (wasdHumanization) {
+        val rawTarget = if (wasdHumanization) {
             // 每次换向时由 biasedDirection 重新采样偏置；再叠加低频微抖。
             jitterTarget(entry.center!!, biasedDirection(entry.center!!, nominal, swayFor(effectiveMask)))
         } else nominal
+        // 摇杆落点同样不能出屏：贴边的摇杆 + 随机偏移会越界。
+        val target = clampToScreen(rawTarget)
         val directionChanged = joystickMotion.activeMask != effectiveMask
         // 过渡期间同一方向的按键重复（长按 W/D 的系统 repeat）不能把触点提前拉到终点，
         // 否则 80ms 的弧线只走了第一帧就被截断。
@@ -2496,6 +2519,17 @@ class EventHandler(
             // 退出射击模式时释放所有鼠标键对应的触点。否则「按住左键时切出鼠标」
             // 会让开火触点一直保持按下，表现为切出后仍在持续开火。
             releaseHeldMouseMappings()
+            // 切到光标模式时把摇杆一起放开：光标本来是用来点界面的，
+            // 摇杆继续推着会让角色一直走。
+            if (blockWasdInCursorMode) {
+                wasdMask = 0
+                wasdDirectionOrder.clear()
+                pointerIds[KEYCODE_WASD]?.let { wasdPointer ->
+                    stopWasdJitter()
+                    stopWasdTransition()
+                    joystickMotion.update(wasdPointer, 0, Offset.Zero, Offset.Zero)
+                }
+            }
             // 光标落点由状态管理器同步（缺省为屏幕中心）；这里保留准心兜底以防未初始化。
             val spawn = cursorSpawnPosition ?: keyMap[shootingModeKeyCode]?.position ?: aimCenter
             // 光标是独立功能，只做屏幕兜底，不能被鼠标活动范围拉走。

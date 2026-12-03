@@ -133,6 +133,9 @@ class DataStoreManager internal constructor(
         val WASD_SWAY = intPreferencesKey("wasd_sway")
         /** 注入采样率（Hz）。0 = 跟随当前显示刷新率。 */
         val INPUT_REPORT_HZ = intPreferencesKey("input_report_hz")
+
+        /** 光标模式下屏蔽 WASD / Shift（默认开）。 */
+        val BLOCK_WASD_IN_CURSOR = booleanPreferencesKey("block_wasd_in_cursor")
         // 每方向偏移系数（百分比，0–200）。100 = 与全局「方向晃动」一致。
         val WASD_SWAY_W = intPreferencesKey("wasd_sway_w")
         val WASD_SWAY_A = intPreferencesKey("wasd_sway_a")

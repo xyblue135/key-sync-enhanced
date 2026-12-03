@@ -27,15 +27,30 @@ class InjectionPacer(private val random: Random = Random.Default) {
 
     /** 每个触点最近一次 UP 的预计发送时刻；只保留仍在窗口内的条目。 */
     private val lastUpTime = HashMap<Int, Long>()
-    private var lastEmitTime = 0L
+
+    /**
+     * 每个触点最近一次发送时刻。
+     *
+     * **必须按触点分开**：旧实现用单个 `lastEmitTime` 做全局 4ms 间隔，等于给所有
+     * 触点共享一个 250 事件/秒的配额。WASD 按住时按面板频率发 MOVE（约 125 条/秒），
+     * 鼠标又是 125–1000 条/秒，两者一叠加就超配额——pacer 会把每一条都往后推 4ms，
+     * 队列越积越长，表现就是「鼠标非常不跟手」。真实面板是每一帧里打包所有触点，
+     * 不同触点在同一毫秒出现是完全正常的。
+     */
+    private val lastEmitByPointer = HashMap<Int, Long>()
+
+    /** 全局下限只用来防止两条事件落在同一个时间戳上。 */
+    private var lastAnyEmitTime = 0L
 
     fun reset() {
         lastUpTime.clear()
-        lastEmitTime = 0L
+        lastEmitByPointer.clear()
+        lastAnyEmitTime = 0L
     }
 
     fun forgetPointer(pointerId: Int) {
         lastUpTime.remove(pointerId)
+        lastEmitByPointer.remove(pointerId)
     }
 
     /**
@@ -55,9 +70,14 @@ class InjectionPacer(private val random: Random = Random.Default) {
         scripted: Boolean = false,
     ): Long {
         var sendAt = nowMs
-        val sinceLastEmit = nowMs - lastEmitTime
-        if (lastEmitTime != 0L && sinceLastEmit < MIN_EVENT_GAP_MS) {
-            sendAt = lastEmitTime + MIN_EVENT_GAP_MS
+        // 同一触点：至少隔一个面板上报周期。
+        val pointerLastEmit = lastEmitByPointer[pointerId]
+        if (pointerLastEmit != null && nowMs - pointerLastEmit < MIN_EVENT_GAP_MS) {
+            sendAt = pointerLastEmit + MIN_EVENT_GAP_MS
+        }
+        // 全局：只保证两条事件不落在同一时间戳上（不同触点同帧出现是正常的）。
+        if (lastAnyEmitTime != 0L && sendAt - lastAnyEmitTime < GLOBAL_MIN_GAP_MS) {
+            sendAt = lastAnyEmitTime + GLOBAL_MIN_GAP_MS
         }
         if (!scripted) {
             if (kind == EventKind.DOWN) {
@@ -74,7 +94,8 @@ class InjectionPacer(private val random: Random = Random.Default) {
                 lastUpTime[pointerId] = sendAt
             }
         }
-        lastEmitTime = sendAt
+        lastEmitByPointer[pointerId] = sendAt
+        lastAnyEmitTime = sendAt
         return (sendAt - nowMs).coerceAtLeast(0L)
     }
 
@@ -86,5 +107,8 @@ class InjectionPacer(private val random: Random = Random.Default) {
          * 直接暴露；设得更大则开始影响跟手性，因为游标位移只能按这个频率投递。
          */
         const val MIN_EVENT_GAP_MS = 4L
+
+        /** 全局下限：只防两条事件落到同一个时间戳（不同触点同帧出现是正常的）。 */
+        const val GLOBAL_MIN_GAP_MS = 1L
     }
 }

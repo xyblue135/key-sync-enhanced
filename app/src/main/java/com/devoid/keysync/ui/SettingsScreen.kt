@@ -208,6 +208,8 @@ fun SettingsScreen(
     wasdJitterMaxMs: Int = 300,
     wasdSway: Float = 50f,
     inputReportHz: Int = 0,
+    blockWasdInCursor: Boolean = true,
+    onSetBlockWasdInCursor: (Boolean) -> Unit = {},
     onSetInputReportHz: (Int) -> Unit = {},
     wasdSwayW: Float = 0.45f,
     wasdSwayA: Float = 1f,
@@ -1168,6 +1170,21 @@ fun SettingsScreen(
                                     Text("启用 WASD 拟人化", style = MaterialTheme.typography.titleMedium)
                                 }
                                 Switch(checked = wasdHumanization, onCheckedChange = onSetWasdHumanization)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("光标模式下屏蔽 WASD", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "按 ` 唤出鼠标（光标模式）时不响应 WASD 与 Shift，" +
+                                            "避免点界面时误触摇杆让角色乱跑。其他按键不受影响。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = blockWasdInCursor,
+                                    onCheckedChange = onSetBlockWasdInCursor
+                                )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(

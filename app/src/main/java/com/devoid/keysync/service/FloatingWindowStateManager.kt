@@ -198,6 +198,9 @@ class FloatingWindowStateManager @Inject constructor(
     /** 回中落点的随机圆半径（px）。 */
     val wasdCenterJitterPx = MutableStateFlow(EventHandler.DEFAULT_WASD_CENTER_JITTER_PX.toInt())
 
+    /** 光标模式下屏蔽 WASD / Shift（默认开）。 */
+    val blockWasdInCursor = MutableStateFlow(true)
+
     /** 鼠标回中节流（ms）；没有按 WASD 时内部会自动降到 16ms。 */
     val aimRecenterIntervalMs = MutableStateFlow(50)
 
@@ -534,6 +537,8 @@ class FloatingWindowStateManager @Inject constructor(
             inputReportHz.value =
                 (dataStoreManager.getInt(DataStoreManager.INPUT_REPORT_HZ).first() ?: 0)
                     .coerceIn(0, InputCadence.MAX_HZ)
+            blockWasdInCursor.value =
+                dataStoreManager.getBoolean(DataStoreManager.BLOCK_WASD_IN_CURSOR).first() ?: true
             applyInputCadence()
             registerDisplayListener()
             wasdSwayW.value =
@@ -2687,6 +2692,7 @@ class FloatingWindowStateManager @Inject constructor(
             wasdSwayD.value,
             wasdSwayDiagonal.value,
         )
+        eventHandler.blockWasdInCursorMode = blockWasdInCursor.value
         applyInputCadence()
         eventHandler.recenterMinIntervalMs = aimRecenterIntervalMs.value.toLong()
         eventHandler.fireFreeAimEnabled = fireFreeAim.value
@@ -2773,6 +2779,13 @@ class FloatingWindowStateManager @Inject constructor(
         inputReportHz.value = clamped
         applyInputCadence()
         scope.launch { dataStoreManager.save(DataStoreManager.INPUT_REPORT_HZ, clamped) }
+    }
+
+    /** 光标模式下屏蔽 WASD / Shift。 */
+    fun setBlockWasdInCursor(enabled: Boolean) {
+        blockWasdInCursor.value = enabled
+        eventHandler.blockWasdInCursorMode = enabled
+        scope.launch { dataStoreManager.save(DataStoreManager.BLOCK_WASD_IN_CURSOR, enabled) }
     }
 
     /** 当前显示的刷新率（Hz）。取不到时用兜底值。 */

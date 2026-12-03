@@ -104,6 +104,7 @@ class MainActivityViewModel @Inject constructor(
     val wasdJitterMaxMs: StateFlow<Int> = stateManager.wasdJitterMaxMs
     val wasdSway: StateFlow<Float> = stateManager.wasdSway
     val inputReportHz: StateFlow<Int> = stateManager.inputReportHz
+    val blockWasdInCursor: StateFlow<Boolean> = stateManager.blockWasdInCursor
     val wasdSwayW: StateFlow<Float> = stateManager.wasdSwayW
     val wasdSwayA: StateFlow<Float> = stateManager.wasdSwayA
     val wasdSwayS: StateFlow<Float> = stateManager.wasdSwayS
@@ -268,6 +269,8 @@ class MainActivityViewModel @Inject constructor(
     fun setWasdSway(value: Float) = stateManager.setWasdSway(value)
 
     fun setInputReportHz(hz: Int) = stateManager.setInputReportHz(hz)
+
+    fun setBlockWasdInCursor(enabled: Boolean) = stateManager.setBlockWasdInCursor(enabled)
 
     fun setWasdSwayScales(w: Float, a: Float, s: Float, d: Float, diagonal: Float) =
         stateManager.setWasdSwayScales(w, a, s, d, diagonal)
