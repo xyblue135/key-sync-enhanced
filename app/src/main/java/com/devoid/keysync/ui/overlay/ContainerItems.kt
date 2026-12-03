@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Shape
 
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,9 +41,28 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.devoid.keysync.R
 
-/** 按键遮罩形状：轻圆角方形。落点按方形遮罩均匀分布，视觉上更贴合；
- *  绘制上只是矩形裁剪，比圆形路径更省（见 LandingAnchor 的 square 参数）。 */
-private val KeyShape = RoundedCornerShape(6.dp)
+/**
+ * 按键遮罩形状：默认圆形，可在设置里切成轻圆角方形。
+ *
+ * 落点区域跟着形状走：圆形时按内切圆取点，方形时按方遮罩取点——
+ * 否则圆形按钮上会出现角落里的落点。
+ */
+internal object KeyVisuals {
+    private val roundState = androidx.compose.runtime.mutableStateOf(true)
+    private val gearState = androidx.compose.runtime.mutableStateOf(true)
+
+    var round: Boolean
+        get() = roundState.value
+        set(value) { roundState.value = value }
+
+    /** 编辑态是否显示齿轮（映射设置入口）。按钮太小、齿轮挡视线时可以临时关掉。 */
+    var showGear: Boolean
+        get() = gearState.value
+        set(value) { gearState.value = value }
+}
+
+private val KeyShape: Shape
+    get() = if (KeyVisuals.round) CircleShape else RoundedCornerShape(6.dp)
 
 
 @Composable

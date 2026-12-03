@@ -87,6 +87,7 @@ import com.devoid.keysync.model.ReplayEntry
 import com.devoid.keysync.util.keyCodeToString
 import com.devoid.keysync.model.DraggableItemType
 import com.devoid.keysync.model.TouchMode
+import com.devoid.keysync.ui.overlay.KeyVisuals
 import com.devoid.keysync.ui.overlay.MacroPointsOverlay
 import com.devoid.keysync.ui.overlay.EditToolbar
 import com.devoid.keysync.ui.overlay.ItemsContainer
@@ -932,6 +933,9 @@ class FloatingBubbleService : Service() {
                 val keysVisible by stateManager.get().keysVisible.collectAsState()
                 val advancedVisible by stateManager.get().advancedVisible.collectAsState()
                 val mappingPaused by stateManager.get().mappingPaused.collectAsState()
+                // 按键遮罩形状是全局持久化设置，但绘制在 Compose 里：这里订阅一次，
+                // 让 KeyVisuals 的圆形/方形开关跟着设置变。
+                KeyVisuals.round = stateManager.get().keyShapeRound.collectAsState().value
                 val statusBarVisible by stateManager.get().statusBarVisible.collectAsState()
                 val pendingBindId by stateManager.get().pendingVariableKeyBind.collectAsState()
                 val pressedKeys by stateManager.get().pressedKeys.collectAsState()

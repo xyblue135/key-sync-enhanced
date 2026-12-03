@@ -227,6 +227,7 @@ class MainActivity : ComponentActivity() {
                         val wasdSway by viewModel.wasdSway.collectAsStateWithLifecycle()
                         val inputReportHz by viewModel.inputReportHz.collectAsStateWithLifecycle()
                         val blockWasdInCursor by viewModel.blockWasdInCursor.collectAsStateWithLifecycle()
+                        val keyShapeRound by viewModel.keyShapeRound.collectAsStateWithLifecycle()
                         val wasdSwayW by viewModel.wasdSwayW.collectAsStateWithLifecycle()
                         val wasdSwayA by viewModel.wasdSwayA.collectAsStateWithLifecycle()
                         val wasdSwayS by viewModel.wasdSwayS.collectAsStateWithLifecycle()
@@ -302,8 +303,10 @@ class MainActivity : ComponentActivity() {
                             wasdSway = wasdSway,
                             inputReportHz = inputReportHz,
                             blockWasdInCursor = blockWasdInCursor,
+                            keyShapeRound = keyShapeRound,
                             onSetInputReportHz = viewModel::setInputReportHz,
                             onSetBlockWasdInCursor = viewModel::setBlockWasdInCursor,
+                            onSetKeyShapeRound = viewModel::setKeyShapeRound,
                             wasdSwayW = wasdSwayW,
                             wasdSwayA = wasdSwayA,
                             wasdSwayS = wasdSwayS,

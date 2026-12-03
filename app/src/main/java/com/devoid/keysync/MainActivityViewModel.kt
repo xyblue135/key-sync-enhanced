@@ -105,6 +105,7 @@ class MainActivityViewModel @Inject constructor(
     val wasdSway: StateFlow<Float> = stateManager.wasdSway
     val inputReportHz: StateFlow<Int> = stateManager.inputReportHz
     val blockWasdInCursor: StateFlow<Boolean> = stateManager.blockWasdInCursor
+    val keyShapeRound: StateFlow<Boolean> = stateManager.keyShapeRound
     val wasdSwayW: StateFlow<Float> = stateManager.wasdSwayW
     val wasdSwayA: StateFlow<Float> = stateManager.wasdSwayA
     val wasdSwayS: StateFlow<Float> = stateManager.wasdSwayS
@@ -271,6 +272,8 @@ class MainActivityViewModel @Inject constructor(
     fun setInputReportHz(hz: Int) = stateManager.setInputReportHz(hz)
 
     fun setBlockWasdInCursor(enabled: Boolean) = stateManager.setBlockWasdInCursor(enabled)
+
+    fun setKeyShapeRound(round: Boolean) = stateManager.setKeyShapeRound(round)
 
     fun setWasdSwayScales(w: Float, a: Float, s: Float, d: Float, diagonal: Float) =
         stateManager.setWasdSwayScales(w, a, s, d, diagonal)

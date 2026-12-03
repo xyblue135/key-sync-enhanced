@@ -210,6 +210,8 @@ fun SettingsScreen(
     inputReportHz: Int = 0,
     blockWasdInCursor: Boolean = true,
     onSetBlockWasdInCursor: (Boolean) -> Unit = {},
+    keyShapeRound: Boolean = true,
+    onSetKeyShapeRound: (Boolean) -> Unit = {},
     onSetInputReportHz: (Int) -> Unit = {},
     wasdSwayW: Float = 0.45f,
     wasdSwayA: Float = 1f,
@@ -1170,6 +1172,21 @@ fun SettingsScreen(
                                     Text("启用 WASD 拟人化", style = MaterialTheme.typography.titleMedium)
                                 }
                                 Switch(checked = wasdHumanization, onCheckedChange = onSetWasdHumanization)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("按键形状：圆形", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "关掉改成轻圆角方形。落点区域会跟着形状走：" +
+                                            "圆形按内切圆取点，方形按整块取点。",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = keyShapeRound,
+                                    onCheckedChange = onSetKeyShapeRound
+                                )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {

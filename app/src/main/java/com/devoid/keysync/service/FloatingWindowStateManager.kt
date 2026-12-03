@@ -201,6 +201,9 @@ class FloatingWindowStateManager @Inject constructor(
     /** 光标模式下屏蔽 WASD / Shift（默认开）。 */
     val blockWasdInCursor = MutableStateFlow(true)
 
+    /** 按键遮罩形状：true = 圆形（默认），false = 方形。 */
+    val keyShapeRound = MutableStateFlow(true)
+
     /** 鼠标回中节流（ms）；没有按 WASD 时内部会自动降到 16ms。 */
     val aimRecenterIntervalMs = MutableStateFlow(50)
 
@@ -539,6 +542,8 @@ class FloatingWindowStateManager @Inject constructor(
                     .coerceIn(0, InputCadence.MAX_HZ)
             blockWasdInCursor.value =
                 dataStoreManager.getBoolean(DataStoreManager.BLOCK_WASD_IN_CURSOR).first() ?: true
+            keyShapeRound.value =
+                dataStoreManager.getBoolean(DataStoreManager.KEY_SHAPE_ROUND).first() ?: true
             applyInputCadence()
             registerDisplayListener()
             wasdSwayW.value =
@@ -2693,6 +2698,7 @@ class FloatingWindowStateManager @Inject constructor(
             wasdSwayDiagonal.value,
         )
         eventHandler.blockWasdInCursorMode = blockWasdInCursor.value
+        eventHandler.keyShapeRound = keyShapeRound.value
         applyInputCadence()
         eventHandler.recenterMinIntervalMs = aimRecenterIntervalMs.value.toLong()
         eventHandler.fireFreeAimEnabled = fireFreeAim.value
@@ -2786,6 +2792,13 @@ class FloatingWindowStateManager @Inject constructor(
         blockWasdInCursor.value = enabled
         eventHandler.blockWasdInCursorMode = enabled
         scope.launch { dataStoreManager.save(DataStoreManager.BLOCK_WASD_IN_CURSOR, enabled) }
+    }
+
+    /** 按键遮罩形状：true = 圆形，false = 方形。 */
+    fun setKeyShapeRound(round: Boolean) {
+        keyShapeRound.value = round
+        eventHandler.keyShapeRound = round
+        scope.launch { dataStoreManager.save(DataStoreManager.KEY_SHAPE_ROUND, round) }
     }
 
     /** 当前显示的刷新率（Hz）。取不到时用兜底值。 */

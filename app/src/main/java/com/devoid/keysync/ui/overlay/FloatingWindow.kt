@@ -84,9 +84,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -94,7 +95,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -726,6 +726,19 @@ fun ItemsContainer(
                             )
                         ) { Text("删除按键") }
                         Row {
+                            TextButton(onClick = {
+                                // 恢复默认：误触调乱之后一键回到初始手感。
+                                centerJitter = 15f
+                                rangeScale = 1f
+                                angleJitter = 4f
+                                startBias = 30f
+                                releaseTap = true
+                                forward = ((target.w - target.center).getDistance() * 1.5f)
+                                    .coerceIn(10f, 1000f)
+                                side = ((target.d - target.center).getDistance() * 1.5f)
+                                    .coerceIn(10f, 1000f)
+                                wasdSprintPreview = forward to side
+                            }) { Text("恢复默认") }
                             TextButton(onClick = {
                                 configuringWasd = null
                                 wasdSprintPreview = null
@@ -1613,8 +1626,16 @@ fun DraggableItem(
     // callers may have replaced their position state after an earlier drag event.
     val currentOnOffsetChange by rememberUpdatedState(onOffsetChange)
     val currentOnDoubleTap by rememberUpdatedState(onDoubleTap)
+    // 齿轮随按钮大小缩放：按钮缩到 60dp 时固定的 20dp 齿轮会占掉三分之一，
+    // 而按钮放大到 300dp 时又小到点不准。按内容尺寸的 32% 取，并夹在 14–34dp。
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    val gearSize = with(density) {
+        (boxSize.width * 0.32f).toDp().coerceIn(14.dp, 34.dp)
+    }
     Box(modifier
         .alpha(alpha)
+        .onSizeChanged { boxSize = it }
         .offset {
             IntOffset(
                 offset.x.roundToInt(),
@@ -1646,14 +1667,14 @@ fun DraggableItem(
         content()
         // 编辑态恢复齿轮入口：点一下直接打开配置框，不必再记住双击。
         // 只在编辑态且该按钮有配置回调时出现；非编辑态不渲染任何额外控件。
-        if (enabled && onDoubleTap != null) {
+        if (enabled && KeyVisuals.showGear && onDoubleTap != null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     // 齿轮放在按钮内部右上角：按钮已经被限制在屏幕内，
                     // 这样即使按钮紧贴屏幕边缘，齿轮也不会跑到屏幕外点不到。
                     .offset(x = (-2).dp, y = 2.dp)
-                    .size(20.dp)
+                    .size(gearSize)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surface)
                     .clickable { currentOnDoubleTap?.invoke() },
@@ -1663,7 +1684,7 @@ fun DraggableItem(
                     Icons.Rounded.Settings,
                     contentDescription = "配置按键",
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(gearSize * 0.65f)
                 )
             }
         }
@@ -1760,10 +1781,10 @@ fun EditToolbar(
                     else stringResource(R.string.overlay_show_keys)
                 )
             }
-            TextButton(onClick = onToggleStatusBarVisible) {
+            TextButton(onClick = { KeyVisuals.showGear = !KeyVisuals.showGear }) {
                 Text(
-                    if (statusBarVisible) stringResource(R.string.overlay_hide_status)
-                    else stringResource(R.string.overlay_show_status)
+                    if (KeyVisuals.showGear) "隐藏映射设置"
+                    else "显示映射设置"
                 )
             }
             // 已合并为单一编辑层：按键和各种标记同时可拖，不再做层级切换。

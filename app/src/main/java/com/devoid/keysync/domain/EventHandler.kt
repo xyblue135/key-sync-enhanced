@@ -581,6 +581,10 @@ class EventHandler(
     @Volatile
     var wasdReleaseTap = true
 
+    /** 按键遮罩是否为圆形（默认）。圆形按内切圆取落点，方形按整块取落点。 */
+    @Volatile
+    var keyShapeRound = true
+
     /**
      * 光标模式下是否屏蔽 WASD / Shift。
      *
@@ -647,7 +651,8 @@ class EventHandler(
     private fun jitterOffset(map: KeyMap): Offset {
         val maxRadius = keyJitterMaxRadius(map)
         if (maxRadius <= 0f) return Offset.Zero
-        return landingAnchor.offset(anchorKey(map), maxRadius)
+        // 圆形遮罩按内切圆取点，方形遮罩按整个方块取点——否则圆按钮的角落会出现落点。
+        return landingAnchor.offset(anchorKey(map), maxRadius, square = !keyShapeRound)
     }
 
     /**
@@ -1091,6 +1096,16 @@ class EventHandler(
                 delay(RELEASE_TAP_DELAY_MIN_MS +
                     Random.nextLong(0L, RELEASE_TAP_DELAY_RANGE_MS + 1))
                 if (isActive) tapExtraPoint(jitteredWasdCenter(lastWasdCenter))
+            }
+        }
+        // 兜底：回中动画有可能因为抢占/异常没能走完（实测出现过「跑一阵之后
+        // 触点不再更新、一直保持疾跑」）。这里挂一次看门狗，只要 800ms 后摇杆
+        // 还停在同一个 mask 上，就强制抬起触点。若期间换了方向（activeMask 变了），
+        // 说明是新的一段在接管，不能释放。
+        humanizeScope.launch {
+            delay(WASD_RELEASE_WATCHDOG_MS)
+            if (joystickMotion.activeMask == mask) {
+                joystickMotion.update(pointerId, 0, Offset.Zero, Offset.Zero)
             }
         }
     }
@@ -2672,7 +2687,18 @@ class EventHandler(
             ?: ((item.w - item.center).getDistance() * item.sprintScale)
         val sideDistance = item.sprintSideDistance
             ?: ((item.d - item.center).getDistance() * item.sprintScale)
-        listOf(MASK_W, MASK_A, MASK_D, MASK_W or MASK_A, MASK_W or MASK_D).forEach { mask ->
+        // 疾跑档：除「纯后退 S」以外，每个方向都要有对应条目（S 会被 SprintGate 拦掉）。
+        // 旧实现漏了 S+A / S+D，斜向后退 + Shift 时会静默回落到普通档——
+        // 表现为「按 A+W 再按 Shift 有时不触发拉长」。
+        listOf(
+            MASK_W,
+            MASK_A,
+            MASK_D,
+            MASK_W or MASK_A,
+            MASK_W or MASK_D,
+            MASK_S or MASK_A,
+            MASK_S or MASK_D,
+        ).forEach { mask ->
             val forward = if (mask and MASK_W != 0) 1 else 0
             val side = if (mask and MASK_A != 0) -1 else if (mask and MASK_D != 0) 1 else 0
             val target = item.center + sprintOffset(forward, side,
@@ -3027,5 +3053,8 @@ class EventHandler(
         /** 回中之后补点前的空档：60–140ms，读起来是一次独立触摸。 */
         const val RELEASE_TAP_DELAY_MIN_MS = 60L
         const val RELEASE_TAP_DELAY_RANGE_MS = 80L
+
+        /** 回中动画的看门狗：超过这个时间还停在同一个 mask 上就强制抬指。 */
+        const val WASD_RELEASE_WATCHDOG_MS = 800L
     }
 }
