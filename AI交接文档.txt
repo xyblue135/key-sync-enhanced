@@ -1,6 +1,6 @@
 ================================================================================
 AI 交接文档 —— KeySync Enhanced（屏幕助手 / 三角洲行动 键鼠映射）
-最后更新：2026-12-03（版本 5.5.16-android16；WASD 子系统见附录 C）
+最后更新：2026-12-03（版本 5.5.17-android16；WASD 子系统见附录 C）
 本文档写给「下一个接手这个项目的 AI」。读完这一页你应该知道：用户要什么、
 现在做到哪、哪些是红线、下一步该动哪。
 ================================================================================
@@ -27,7 +27,7 @@ gh CLI：    已认证为 xyblue135，可直接 gh run list / gh release list
 应用名：    屏幕助手
 applicationId：com.mori.screenhelper     ← 故意中性化，README §1.0 有说明
 namespace：  com.devoid.keysync          ← 保持不动（决定源码路径与 R 类，不参与系统身份）
-当前版本：  5.5.16-android16 / versionCode 151
+当前版本：  5.5.17-android16 / versionCode 152
 minSdk 29，targetSdk 36
 
 ⚠ namespace 与 applicationId 不一致是**有意设计**。不要为了"整洁"去改 namespace，
@@ -322,7 +322,7 @@ minSdk 29，targetSdk 36
 
 ================================================================================
 附录 C：WASD 摇杆子系统交接（给专门解决 WASD 问题的 AI）
-最后更新：2026-12-03 · 对应版本 5.5.16-android16
+最后更新：2026-12-03 · 对应版本 5.5.17-android16
 ================================================================================
 
 【0】先看这三句
@@ -470,14 +470,24 @@ sway 衰减              SWAY_DECAY_TAU_MS=1200、SWAY_DECAY_CUT_MS=4200
                        见 domain/injection/InputCadence.kt
 
 
-【6】回中与"回中后补点"
+【6】回中与"回中后补按 S"
 --------------------------------------------------------------------------------
-触发条件：directionMask == 0，且松开时 joystickMotion.activeMask 含 MASK_SPRINT。
+触发条件：directionMask == 0，且这次松手属于疾跑收尾——
+          ① 松开时 joystickMotion.activeMask 含 MASK_SPRINT；或
+          ② Shift 比方向键先松开（Shift UP 时方向键还在按），1200ms 内方向键也松完。
+          ② 是 5.5.17 补的：只认 activeMask 的话，"先松 Shift 再松方向"永远拿不到
+          疾跑收尾，同一个操作会因为松手顺序不同而时有时无。
 
 流程：贝塞尔从当前点收向 jitteredWasdCenter()（回中圆内面积均匀取点），4–7 步、
       每步 14–34ms（IntervalSampler），最后 update(pointerId, 0, ...) 抬指。
-      之后若 wasdReleaseTap=true（默认），隔 60–140ms 在回中圆内再轻点一下
-      （tapExtraPoint，用 extraTap 号段），用于解除某些游戏的残留奔跑状态。
+      之后若 wasdReleaseSTap=true（字段仍是 releaseTap，默认 true），隔 60–140ms
+      补按一次 S（tapSAfterSprint）：
+        - 落点接着用这次回中的随机落点（不重新取点）
+        - DOWN → 12–22ms 推到 S 方向 → 停 60–140ms → UP，全程独立触点号段
+        - 距离 = 普通 S 半径 × rangeScale × 0.85–1.02，方向正下 ±6°
+      旧实现是"回中圆内补一次空点"（tapExtraPoint），不带方向；5.5.17 换成真的
+      按一下 S，游戏读到的是后退一步，而不是一次无意义触摸。新方向按下时
+      sprintSTapJob 会被取消，避免两个触点在摇杆上同时按着。
 
 看门狗：startWasdReturnToCenter 末尾挂 800ms 定时——若 joystickMotion.activeMask
         仍是同一个 mask，强制抬指。用于兜住"回中动画被抢占/异常中止导致一直
@@ -493,7 +503,7 @@ sway 衰减              SWAY_DECAY_TAU_MS=1200、SWAY_DECAY_CUT_MS=4200
 
   angleJitterDeg      0–20    默认 4      方向随机偏移（8 向 → 连续角度）
   startBiasPercent    0–100   默认 30     起按点朝反方向偏置（% 摇杆半径）
-  releaseTap          bool    默认 true   回中后补一次点触
+  releaseTap          bool    默认 true   回中后补按一次 S（字段名沿用旧名）
   centerJitterPercent 0–150   默认 15     回中/出发圆半径（% 摇杆半径）
   rangeScale          0.3–2.0 默认 1.0    推程倍数
   sprintForwardDistance / sprintSideDistance  疾跑距离（未设则用摇杆半径×1.5）
@@ -574,6 +584,8 @@ dumpsys input                       确认虚拟触摸屏只存在一个（vendo
 5.5.16 修复「碰过 S 就再也不疾跑」：SprintGate 去掉 cancelled 闩锁，改为只看当前
        解析后的方向——纯 S 不疾跑，S+A / S+D 正常疾跑，松开 S 立即恢复，无需重按
        Shift。
+5.5.17 疾跑松手回中后改为补按一次 S（原为空点补触），带齿轮开关；并补上"先松
+       Shift 再松方向"也能正常收尾补按（1200ms 记忆窗口）。
 5.5.15 补齐 S+A / S+D 疾跑档；回中看门狗；形状圆/方可切；齿轮自适应；
        编辑工具栏改为"显示/隐藏映射设置"
 

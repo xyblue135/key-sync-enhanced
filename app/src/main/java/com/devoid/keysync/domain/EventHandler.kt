@@ -577,9 +577,23 @@ class EventHandler(
     @Volatile
     var wasdStartBiasPx = 0f
 
-    /** 疾跑回中后是否再补一次轻点（解除某些游戏的奔跑状态）。 */
+    /**
+     * 疾跑松手回中后是否补按一次 S。
+     *
+     * 旧实现是在回中圆内补一次「空点」（只按一下屏幕、不带方向），目的是解除某些
+     * 游戏残留的奔跑状态。现在改为真的按一下 S：从回中落点按下，再沿 S 方向推出
+     * 一小段后抬起，游戏读到的是「后退一步」而不是一次无意义的触摸。
+     */
     @Volatile
-    var wasdReleaseTap = true
+    var wasdReleaseSTap = true
+
+    /**
+     * Shift 比方向键先松开时记下的时刻（ms）。
+     *
+     * 疾跑结束有两种松手顺序：先松方向再松 Shift、先松 Shift 再松方向。只认
+     * activeMask 的话第二种永远拿不到「疾跑松手」，补按 S 就会有时有时没有。
+     */
+    private var sprintReleaseAtMs = 0L
 
     /** 按键遮罩是否为圆形（默认）。圆形按内切圆取落点，方形按整块取落点。 */
     @Volatile
@@ -615,6 +629,8 @@ class EventHandler(
     private var wasdTransitionJob: Job? = null
     /** 松开全部方向键后的回中协程；新方向按下时会取消它，直接接弧。 */
     private var wasdReturnJob: Job? = null
+    /** 疾跑松手补按 S 的协程；新的补按会取消上一段，避免两个 S 触点叠加。 */
+    private var sprintSTapJob: Job? = null
     /** 最近一次 WASD 使用的摇杆中心，回中时用它。 */
     private var lastWasdCenter = Offset.Zero
     /** 本次按压段使用的推力倍率；换向或重新按下时重采样。 */
@@ -1089,13 +1105,13 @@ class EventHandler(
                 )
             }
             if (isActive) joystickMotion.update(pointerId, 0, Offset.Zero, Offset.Zero)
-            // 回中之后再补一次轻点：有些游戏在摇杆回到中心后仍判定为奔跑（摇杆状态
-            // 没有被重置），需要一次独立的触摸来解除。落点仍在这个回中圆内随机，
-            // 用独立的触点号段，不会和刚释放的摇杆触点冲突。
-            if (isActive && wasdReleaseTap && wasdCenterJitterPx > 0.5f) {
+            // 回中之后再补按一次 S：落点接着用这次回中的随机落点 [center]，而不是
+            // 重新取一个点——这样「收回的手」和「按 S 的手」是同一条轨迹的延伸。
+            // 空档 60–140ms，读起来是一次独立触摸，不会和刚抬起的摇杆触点粘连。
+            if (isActive && wasdReleaseSTap) {
                 delay(RELEASE_TAP_DELAY_MIN_MS +
                     Random.nextLong(0L, RELEASE_TAP_DELAY_RANGE_MS + 1))
-                if (isActive) tapExtraPoint(jitteredWasdCenter(lastWasdCenter))
+                if (isActive) tapSAfterSprint(center)
             }
         }
         // 兜底：回中动画有可能因为抢占/异常没能走完（实测出现过「跑一阵之后
@@ -1117,6 +1133,39 @@ class EventHandler(
         val distance = sqrt(Random.nextFloat()) * radius
         val angle = Random.nextFloat() * 2f * PI.toFloat()
         return clampToScreen(center + Offset(cos(angle) * distance, sin(angle) * distance))
+    }
+
+    /**
+     * 疾跑松手后补按一次 S。
+     *
+     * 轨迹：在回中落点 [center] 按下 → 12–22ms 后推到 S 方向 → 停 60–140ms → 抬起。
+     * 距离取普通 S 条目（再乘「摇杆范围」倍数）的 85%–102%，方向在正下方 ±6° 抖动。
+     * 它不依赖刚松开的是哪个方向键，所以 Shift+W / Shift+A / Shift+S+A 松手后
+     * 都是同一个「后退一步」，不会因为前置按键不同而有时有时没有。
+     */
+    private fun tapSAfterSprint(center: Offset) {
+        val sEntry = wasdMap[MASK_S] ?: return
+        val delta = sEntry.position - (sEntry.center ?: lastWasdCenter)
+        val radius = delta.getDistance()
+        if (radius <= 1f) return
+        val down = scriptedLanding(clampToScreen(center))
+        val angle = atan2(delta.y, delta.x) +
+            (Random.nextFloat() * 2f - 1f) * S_TAP_ANGLE_DEG * (Math.PI.toFloat() / 180f)
+        val distance = radius * wasdRangeScale *
+            (S_TAP_MIN_SCALE + Random.nextFloat() * S_TAP_SCALE_RANGE)
+        val target = clampToScreen(down + Offset(cos(angle) * distance, sin(angle) * distance))
+        val pointer = extraTapPointerBase + (extraTapCursor++ % 8)
+        sprintSTapJob?.cancel()
+        sprintSTapJob = humanizeScope.launch {
+            try {
+                eventInjector.injectPointer(pointer, down, scripted = true)
+                delay(S_TAP_PUSH_MIN_MS + Random.nextLong(0L, S_TAP_PUSH_RANGE_MS + 1))
+                eventInjector.transFormGesture(pointer, target)
+                delay(S_TAP_HOLD_MIN_MS + Random.nextLong(0L, S_TAP_HOLD_RANGE_MS + 1))
+            } finally {
+                eventInjector.releasePointer(pointer, scripted = true)
+            }
+        }
     }
 
     /** 起点/终点方向之间的夹角；从摇杆中心起按时按大角度处理（弯得更明显）。 */
@@ -1703,6 +1752,7 @@ class EventHandler(
                 MotionEvent.ACTION_DOWN -> {
                     if (!pressedKeyCodes.add(event.keyCode)) return true
                     wasdMask = wasdMask or sprintBit
+                    sprintReleaseAtMs = 0L
                     handleWasd(wasdPointerId)
                 }
 
@@ -1710,6 +1760,11 @@ class EventHandler(
                     pressedKeyCodes.remove(event.keyCode)
                     if (pressedKeyCodes.none { keyToSprintMask(it) != 0 })
                         wasdMask = wasdMask and sprintBit.inv()
+                    // 方向键还按着就松了 Shift：疾跑在这一刻结束，但抬指要等方向键也
+                    // 松开。先把时刻记下来，等方向键松手时按「疾跑松手」处理。
+                    if (wasdMask and (MASK_W or MASK_A or MASK_S or MASK_D) != 0) {
+                        sprintReleaseAtMs = SystemClock.uptimeMillis()
+                    }
                     handleWasd(wasdPointerId)
                 }
             }
@@ -1796,7 +1851,13 @@ class EventHandler(
         if (directionMask == 0) {
             stopWasdJitter()
             stopWasdTransition()
-            if (wasSprinting) {
+            // 松手顺序可能是「先松方向再松 Shift」，也可能是「先松 Shift 再松方向」。
+            // 后一种在抬指这一刻 activeMask 里已经没有疾跑位了，用 Shift UP 时记下的
+            // 时刻兜住，否则同一次疾跑的收尾会因为松手顺序不同而不一样。
+            val sprintJustEnded = wasSprinting || (sprintReleaseAtMs != 0L &&
+                SystemClock.uptimeMillis() - sprintReleaseAtMs <= SPRINT_RELEASE_MEMORY_MS)
+            sprintReleaseAtMs = 0L
+            if (sprintJustEnded) {
                 // 松开所有方向键不立刻抬指：先用几步把触点收向中心再 UP。
                 // 期间若按下新方向，会取消回中并从当前位置接弧，避免「回中心再出发」。
                 startWasdReturnToCenter(pointerId)
@@ -1810,6 +1871,10 @@ class EventHandler(
         }
         wasdReturnJob?.cancel()
         wasdReturnJob = null
+        // 新方向已经开始推杆，上一条疾跑遗留的补按 S 立刻结束（触点会被 finally 抬起），
+        // 否则两个触点会在摇杆上同时按着，游戏读到的是抖动的方向。
+        sprintSTapJob?.cancel()
+        sprintSTapJob = null
 
         // 疾跑只看「当前解析后的方向」：纯 S 不疾跑，S+A / S+D 允许疾跑；
         // 松开 S 后立即恢复，不再需要重按 Shift。
@@ -2657,7 +2722,7 @@ class EventHandler(
         if (joystickRadius > 1f) wasdCenterJitterPx = joystickRadius * (percent / 100f)
         wasdRangeScale = item.rangeScale.coerceIn(0.3f, 2f)
         wasdAngleJitterDeg = item.angleJitterDeg.coerceIn(0f, 20f)
-        wasdReleaseTap = item.releaseTap
+        wasdReleaseSTap = item.releaseTap
         if (joystickRadius > 1f) {
             wasdStartBiasPx = joystickRadius * (item.startBiasPercent.coerceIn(0, 120) / 100f)
         }
@@ -3056,6 +3121,22 @@ class EventHandler(
         /** 回中之后补点前的空档：60–140ms，读起来是一次独立触摸。 */
         const val RELEASE_TAP_DELAY_MIN_MS = 60L
         const val RELEASE_TAP_DELAY_RANGE_MS = 80L
+
+        /** 补按 S 的按下→推出间隔：12–22ms，真人推杆不会瞬间到位。 */
+        const val S_TAP_PUSH_MIN_MS = 12L
+        const val S_TAP_PUSH_RANGE_MS = 10L
+
+        /** 补按 S 推到落点后的停留：60–140ms，太短游戏读不到一段后退位移。 */
+        const val S_TAP_HOLD_MIN_MS = 60L
+        const val S_TAP_HOLD_RANGE_MS = 80L
+
+        /** 补按 S 的方向抖动（±度）与距离比例（相对普通 S 半径）。 */
+        const val S_TAP_ANGLE_DEG = 6f
+        const val S_TAP_MIN_SCALE = 0.85f
+        const val S_TAP_SCALE_RANGE = 0.17f
+
+        /** Shift 已松开、方向键还按着时，「疾跑刚结束」这个记忆的有效期（ms）。 */
+        const val SPRINT_RELEASE_MEMORY_MS = 1200L
 
         /** 回中动画的看门狗：超过这个时间还停在同一个 mask 上就强制抬指。 */
         const val WASD_RELEASE_WATCHDOG_MS = 800L

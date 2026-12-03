@@ -656,10 +656,11 @@ fun ItemsContainer(
                     Spacer(Modifier.size(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("回中后补一次点触", style = MaterialTheme.typography.titleMedium)
+                            Text("松手补按一次 S", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "疾跑松手回中后，再在回中圆内轻点一下。有些游戏摇杆回到中心后" +
-                                    "仍判定为奔跑，需要一次独立触摸来解除。",
+                                "疾跑松手回中之后，从回中圆内的随机落点再真按一下 S" +
+                                    "（按下 → 推向 S → 抬起）。用于取消游戏残留的奔跑状态；" +
+                                    "关闭则回中后直接抬指。",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
