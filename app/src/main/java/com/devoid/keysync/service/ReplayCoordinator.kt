@@ -35,6 +35,8 @@ object ReplayCoordinator {
         val countdownLeftMs: Long = 0L,
         val progressMs: Long = 0L,
         val durationMs: Long = 0L,
+        /** 倒计时结束后才发现的问题（如方向变化），由悬浮窗 Toast 提示。 */
+        val error: String? = null,
     )
 
     private var injector: EventInjector? = null
@@ -78,16 +80,6 @@ object ReplayCoordinator {
         if (TrajectoryRecorder.isRecording) return "正在录制，请先停止录制"
 
         val recording = entry.recording
-        val viewport = sm.viewportForLayout
-        val recordedW = recording.viewportWidth
-        val recordedH = recording.viewportHeight
-        if (recordedW > 1f && recordedH > 1f) {
-            val tolerance = 0.02f
-            if (abs(viewport.x - recordedW) > recordedW * tolerance ||
-                abs(viewport.y - recordedH) > recordedH * tolerance
-            ) return "分辨率或方向已变化，无法回放"
-        }
-
         val events = ReplayPlan.build(recording)
         if (events.isEmpty()) return "这条录制没有触点"
 
@@ -112,6 +104,24 @@ object ReplayCoordinator {
                 }
                 if (!isActive) return@launch
 
+                // 视口校验必须放在倒计时之后：用户是在竖屏的主界面点“回放”，
+                // 倒计时期间才切回横屏游戏。在 start() 里比较必然误报
+                // “分辨率或方向已变化”。这里再取一次，并按比例映射坐标，
+                // 允许系统栏/测量源带来的少量差异。
+                val current = sm.viewportForLayout
+                val recordedW = recording.viewportWidth
+                val recordedH = recording.viewportHeight
+                var scaleX = 1f
+                var scaleY = 1f
+                if (recordedW > 1f && recordedH > 1f) {
+                    scaleX = current.x / recordedW
+                    scaleY = current.y / recordedH
+                    if (abs(scaleX - scaleY) > 0.02f) {
+                        _state.value = State(error = "分辨率或方向已变化，无法回放")
+                        return@launch
+                    }
+                }
+
                 _state.value = _state.value.copy(phase = Phase.PLAYING, countdownLeftMs = 0L)
                 injector.clear()
                 val startAt = SystemClock.uptimeMillis()
@@ -122,7 +132,7 @@ object ReplayCoordinator {
                     val target = startAt + event.atMs
                     val wait = target - SystemClock.uptimeMillis()
                     if (wait > 0L) delay(wait)
-                    val position = Offset(event.x, event.y)
+                    val position = Offset(event.x * scaleX, event.y * scaleY)
                     when (event.kind) {
                         ReplayEventKind.DOWN ->
                             injector.injectPointer(event.pointerId, position, scripted = true)
@@ -142,7 +152,8 @@ object ReplayCoordinator {
                 // 回放被用户打断时也走这里：取消所有触点并恢复暂停状态。
                 runCatching { injector.clear() }
                 if (!restorePaused) runCatching { sm.setMappingPaused(false) }
-                _state.value = State()
+                // 保留倒计时结束后校验失败的原因，交给悬浮窗提示一次。
+                _state.value = State(error = _state.value.error)
             }
         }
         return null

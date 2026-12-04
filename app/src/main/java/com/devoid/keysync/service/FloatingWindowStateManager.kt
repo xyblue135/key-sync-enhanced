@@ -147,6 +147,12 @@ class FloatingWindowStateManager @Inject constructor(
 
     /** 用户是否在设置里启用了内核级注入（持久化）。 */
     val uinputSetting = MutableStateFlow(false)
+
+    /**
+     * 禁止自动回退：uinput 已请求但没建起来时丢弃事件，不退回 injectInputEvent。
+     * 默认开启（与 [DataStoreManager.UINPUT_NO_FALLBACK] 缺省一致）。
+     */
+    val uinputNoFallback = MutableStateFlow(true)
     /** 光标渲染刷新率（Hz），默认 60；只影响显示，鼠标逻辑仍全速更新。 */
     val cursorRenderHz = MutableStateFlow(DEFAULT_CURSOR_RENDER_HZ)
 
@@ -504,6 +510,8 @@ class FloatingWindowStateManager @Inject constructor(
                 .first() ?: DEFAULT_SINK_HEIGHT_DP).coerceIn(MIN_SINK_DP, MAX_SINK_DP)
             uinputSetting.value =
                 dataStoreManager.getBoolean(DataStoreManager.UINPUT_ENABLED).first() ?: false
+            uinputNoFallback.value =
+                dataStoreManager.getBoolean(DataStoreManager.UINPUT_NO_FALLBACK).first() ?: true
             cursorRenderHz.value =
                 (dataStoreManager.getInt(DataStoreManager.CURSOR_RENDER_HZ).first()
                     ?: DEFAULT_CURSOR_RENDER_HZ).coerceIn(MIN_CURSOR_RENDER_HZ, MAX_CURSOR_RENDER_HZ)
@@ -970,13 +978,16 @@ class FloatingWindowStateManager @Inject constructor(
         private const val SCROLL_SWIPE_STEPS = 5
         /** 玩法槽上限（含简易槽）。 */
         const val MAX_PLAY_MODES = 8
-        /** 快捷换位触发键：1/2（3/4 固定用于近战流程，不参与换位）。 */
-        val SWAP_SLOT_KEYS = setOf(
+        /**
+         * 归位键：1/2。按一下让 R 与右键各自回到 anchor（初始布局）。
+         * 3/4 固定用于近战流程，不参与换位。
+         */
+        val SWAP_RESTORE_KEYS = setOf(
             KeyEvent.KEYCODE_1,
             KeyEvent.KEYCODE_2,
         )
-        /** 固定还原键：X（不对用户开放配置）。 */
-        val SWAP_RESTORE_KEY = KeyEvent.KEYCODE_X
+        /** 换位键：X（不对用户开放配置）。按一下让 R 与右键交换位置。 */
+        val SWAP_TOGGLE_KEY = KeyEvent.KEYCODE_X
     }
 
     private suspend fun migrateLegacy(): Profile {
@@ -1328,12 +1339,12 @@ class FloatingWindowStateManager @Inject constructor(
         return true
     }
 
-    /** 在指定屏幕坐标注入一次短按（5ms），供循环类宏复用。 */
-    private suspend fun tapSeqCenter(center: androidx.compose.ui.geometry.Offset) {
+    /** 在指定屏幕坐标注入一次短按，供循环类宏复用；[holdMs] 默认 5ms。 */
+    private suspend fun tapSeqCenter(center: androidx.compose.ui.geometry.Offset, holdMs: Long = 5) {
         val pointer = eventHandler.allocateSeqPointer()
         eventHandler.pressSeqPointer(pointer, center)
         try {
-            delay(5)
+            delay(holdMs.coerceAtLeast(1))
         } finally {
             // 循环被取消/暂停打断时也必须松开，避免触点卡在按下状态。
             eventHandler.releaseSeqPointer(pointer)
@@ -1362,10 +1373,15 @@ class FloatingWindowStateManager @Inject constructor(
                 (!it.requireAlt || keyEvent.isAltPressed)
         } ?: return false
         val items = _containerItems.value
+        // 预检：每一步的按钮必须已经铺开（touchCenter 非空）。布局还没就绪时
+        // touchCenter 是 null，旧实现会「空跑」整段序列（每一步都被 continue 掉）
+        // 却仍算跑完，表现就是按了宏没反应、武器停在原来的状态。
         if (macro.steps.none { step ->
-                step.action == SeqAction.WAIT || items.any { it.boundKeyCode() == step.keyCode }
+                step.action == SeqAction.WAIT ||
+                    items.any { it.boundKeyCode() == step.keyCode && it.touchCenter != null }
             }
         ) {
+            Log.i(TAG, "macro skipped: no laid-out target (touchCenter null)")
             return false
         }
         val hold = macro.holdMs.coerceIn(5, 100).toLong()
@@ -1376,16 +1392,24 @@ class FloatingWindowStateManager @Inject constructor(
             try {
                 for (step in macro.steps) {
                     if (_isEditMode.value || _mappingPaused.value) {
+                        Log.i(
+                            TAG,
+                            "macro aborted: editMode=${_isEditMode.value} paused=${_mappingPaused.value}"
+                        )
                         completed = false
                         break
                     }
+                    val center = if (step.action == SeqAction.WAIT) null
+                    else items.firstOrNull { it.boundKeyCode() == step.keyCode }?.touchCenter
                     when (step.action) {
                         SeqAction.WAIT -> Unit
                         SeqAction.DOWN -> {
-                            if (held[step.keyCode] == null) {
-                                val item = items.firstOrNull { it.boundKeyCode() == step.keyCode }
-                                    ?: continue
-                                val center = item.touchCenter ?: continue
+                            if (center == null) {
+                                // 按钮缺失或还没布局：这一跑已经不完整，收尾动作也不能
+                                // 再做，否则会出现「游戏没动、按钮布局却变了」。
+                                Log.i(TAG, "macro incomplete: no target for DOWN ${step.keyCode}")
+                                completed = false
+                            } else if (held[step.keyCode] == null) {
                                 val pointer = eventHandler.allocateSeqPointer()
                                 eventHandler.pressSeqPointer(pointer, center)
                                 held[step.keyCode] = pointer
@@ -1397,13 +1421,15 @@ class FloatingWindowStateManager @Inject constructor(
                             }
                         }
                         SeqAction.TAP -> {
-                            val item = items.firstOrNull { it.boundKeyCode() == step.keyCode }
-                                ?: continue
-                            val center = item.touchCenter ?: continue
-                            val pointer = eventHandler.allocateSeqPointer()
-                            eventHandler.pressSeqPointer(pointer, center)
-                            delay(hold)
-                            eventHandler.releaseSeqPointer(pointer)
+                            if (center == null) {
+                                Log.i(TAG, "macro incomplete: no target for TAP ${step.keyCode}")
+                                completed = false
+                            } else {
+                                val pointer = eventHandler.allocateSeqPointer()
+                                eventHandler.pressSeqPointer(pointer, center)
+                                delay(hold)
+                                eventHandler.releaseSeqPointer(pointer)
+                            }
                         }
                     }
                     if (step.delayMs > 0) delay(step.delayMs.toLong())
@@ -1412,45 +1438,82 @@ class FloatingWindowStateManager @Inject constructor(
                 // 异常/中途退出时把仍按着的触点松开，避免卡键。
                 held.values.forEach { eventHandler.releaseSeqPointer(it) }
             }
-            // 正常跑完后补一次换位：宏最后一步是 1/2 时，等同于游戏里最后按了该键。
-            // 中间步骤仍然不换位，避免一次宏里反复翻转按钮。
+            // 快速切枪宏是**唯一**涉及换位的宏：跑完自动归位（等同于按了 1/2 归位键）。
+            // 合盾 / 扇贝盾这类宏即使序列里有 X，也只是把 X 点给游戏，不动按钮布局。
+            if (completed && macro === profile.keyMacro) {
+                applyQuickSwap(KeyEvent.KEYCODE_1)
+            }
+            // 宏的**中间步骤**不碰换位：序列里的 1/2/X 只当游戏按键，不会在跑的过程中
+            // 把 R / 右键翻来翻去。只有上面快速切枪宏的收尾会主动归位一次。
+            //
+            // 收尾保险：最后一步是点击武器槽（1/2）时，那一下常常正好落在游戏切枪
+            // 动画/冷却里被吞掉，玩家看到的就是「快速切枪后没回到主武器」。隔一段
+            // 动画时间再点一次同一个槽位（同槽位重复点是幂等的，不会切走）。
             if (completed) {
-                macro.steps.lastOrNull { it.action != SeqAction.WAIT }
-                    ?.keyCode
-                    ?.takeIf { it in SWAP_SLOT_KEYS }
-                    ?.let { applyQuickSwap(it) }
+                val last = macro.steps.lastOrNull { it.action != SeqAction.WAIT }
+                if (last != null && last.action == SeqAction.TAP &&
+                    (last.keyCode == KeyEvent.KEYCODE_1 || last.keyCode == KeyEvent.KEYCODE_2)
+                ) {
+                    delay(MACRO_FINAL_SETTLE_MS)
+                    _containerItems.value
+                        .firstOrNull { it.boundKeyCode() == last.keyCode }
+                        ?.touchCenter
+                        ?.let { tapSeqCenter(it, hold.coerceAtLeast(20)) }
+                }
             }
         }
         return true
     }
 
     /**
-     * 快捷换位：按 1/2 让「R 键按钮」与「鼠标右键按钮」交换屏幕位置，按 X 还原。
+     * 快捷换位：按 **X** 让「R 键按钮」与「鼠标右键按钮」交换屏幕位置，按 **1/2** 归位。
      *
      * 键位固定，不做任何用户配置；只有预设级开关 [Profile.quickSwapEnabled]。
      * 3/4 固定用于近战流程，不参与换位。
      * 不依赖任何手动设置：A/B 每次按当前绑定实时解析，所以用户重绑 R 或右键后
      * 依然正确；位置恢复使用 anchorPosition，不会漂移。
      *
-     * 锁存：未换位时按 1/2 换一次；已换位时再按只当普通按键透传；
-     * 还原键 X 只在已换位时生效。锁存状态存在 [Profile.quickSwapLatched] 并持久化，
+     * 锁存：未换位时按 X 换一次；已换位时再按 X 只当普通按键透传；
+     * 归位键 1/2 只在已换位时生效。锁存状态存在 [Profile.quickSwapLatched] 并持久化，
      * 重启后位置仍是换位状态，不会被误判成未换位而再跳一次。
+     *
+     * ⚠ 锁存位与按钮位置是两套数据，会脱节：进编辑态时的夹屏修复、套用/导入预设、
+     * 换位后拖动按钮，都会改位置而不改锁存位。旧实现只认锁存位，脱节后就表现为
+     * 「按 X 一直不换」或「按 1/2 不归位」，且没有任何提示。现在每次触发前先按
+     * 实际位置对账一次（见 [reconcileQuickSwapLatch]），把锁存位纠回真实状态。
      */
     private fun applyQuickSwap(keyCode: Int): Boolean {
-        if (!activePlayMode.assists) return false
+        if (!activePlayMode.assists) {
+            android.util.Log.i(TAG, "quickSwap skipped: assists off in ${activePlayMode.name}")
+            return false
+        }
         val id = _activeProfileId.value ?: return false
         val profile = _profiles.value.firstOrNull { it.id == id } ?: return false
         if (!profile.quickSwapEnabled) return false
-        val isOnKey = keyCode in SWAP_SLOT_KEYS
-        if (!isOnKey && keyCode != SWAP_RESTORE_KEY) return false
+        val wantsToggle = keyCode == SWAP_TOGGLE_KEY
+        val wantsRestore = keyCode in SWAP_RESTORE_KEYS
+        if (!wantsToggle && !wantsRestore) return false
         val items = _containerItems.value
-        val r = items.firstOrNull { it.boundKeyCode() == KeyEvent.KEYCODE_R } ?: return false
-        val rmb = items.firstOrNull { it.boundKeyCode() == KEYCODE_RMC } ?: return false
+        val r = items.firstOrNull { it.boundKeyCode() == KeyEvent.KEYCODE_R } ?: run {
+            android.util.Log.i(TAG, "quickSwap skipped: no item bound to R")
+            return false
+        }
+        val rmb = items.firstOrNull { it.boundKeyCode() == KEYCODE_RMC } ?: run {
+            android.util.Log.i(TAG, "quickSwap skipped: no item bound to right mouse")
+            return false
+        }
         if (r === rmb) return false
-        if (isOnKey == profile.quickSwapLatched) return false
         r.anchorPosition = r.anchorPosition ?: r.position
         rmb.anchorPosition = rmb.anchorPosition ?: rmb.position
-        if (isOnKey) {
+        val latched = reconcileQuickSwapLatch(
+            profile = profile,
+            rPosition = r.position,
+            rmbPosition = rmb.position,
+            rHome = r.anchorPosition!!,
+            rmbHome = rmb.anchorPosition!!,
+        )
+        if (wantsToggle == latched) return false
+        if (wantsToggle) {
             r.position = rmb.anchorPosition!!
             rmb.position = r.anchorPosition!!
         } else {
@@ -1458,12 +1521,51 @@ class FloatingWindowStateManager @Inject constructor(
             rmb.position = rmb.anchorPosition!!
         }
         _profiles.value = _profiles.value.map {
-            if (it.id != id) it else it.copy(quickSwapLatched = isOnKey)
+            if (it.id != id) it else it.copy(quickSwapLatched = wantsToggle)
         }
         refreshItemTouchCenters(items)
         eventHandler.repositionItems(listOf(r, rmb))
         persistActiveProfile()
         return true
+    }
+
+    /**
+     * 按实际位置纠正换位锁存位，返回纠正后的「当前是否处于换位状态」。
+     *
+     * 只修两种可以判定的脱节，别的情况（例如换位后用户又拖动了按钮）保持锁存不变，
+     * 以免把 X 还原成「跳到屏幕中间」：
+     *  - 锁存是已换位，但两个按钮都还在各自的 anchor 上 → 锁存是旧的，清掉；
+     *  - 锁存是未换位，但两个按钮正好在对方 anchor 上 → 实际已换位，补上。
+     * 判定用 2px 容差：拖动/夹屏产生的浮点误差不应被当成换位。
+     */
+    private fun reconcileQuickSwapLatch(
+        profile: Profile,
+        rPosition: Offset,
+        rmbPosition: Offset,
+        rHome: Offset,
+        rmbHome: Offset,
+    ): Boolean {
+        fun near(a: Offset, b: Offset): Boolean = (a - b).getDistance() <= 2f
+        val atHome = near(rPosition, rHome) && near(rmbPosition, rmbHome)
+        val crossed = near(rPosition, rmbHome) && near(rmbPosition, rHome)
+        val effective = when {
+            profile.quickSwapLatched && atHome -> false
+            !profile.quickSwapLatched && crossed -> true
+            else -> profile.quickSwapLatched
+        }
+        if (effective == profile.quickSwapLatched) return effective
+        android.util.Log.i(
+            TAG,
+            "quickSwap latch fixed: ${profile.quickSwapLatched} -> $effective " +
+                "(r=$rPosition/${rHome} rmb=$rmbPosition/${rmbHome})"
+        )
+        _profiles.value = _profiles.value.map {
+            if (it.id != profile.id) it else it.copy(quickSwapLatched = effective)
+        }
+        if (dataStoreManager.canWriteProfiles) {
+            scope.launch { dataStoreManager.saveProfiles(_profiles.value) }
+        }
+        return effective
     }
 
     private fun DraggableItem.boundKeyCode(): Int? = when (this) {
@@ -2575,6 +2677,14 @@ class FloatingWindowStateManager @Inject constructor(
             }
         }
         _containerItems.value = renumbered
+        // 整份布局被替换，旧布局上的换位锁存已经没有意义：不清掉的话，新布局的
+        // R/右键都在各自 anchor 上，却仍被当成「已换位」，按 1/2 会一直没有反应。
+        val activeId = _activeProfileId.value
+        if (activeId != null) {
+            _profiles.value = _profiles.value.map {
+                if (it.id != activeId) it else it.copy(quickSwapLatched = false)
+            }
+        }
         eventHandler.updateKeyMapping(renumbered)
         persistActiveProfile()
     }
@@ -2633,8 +2743,22 @@ class FloatingWindowStateManager @Inject constructor(
         if (enabled) startUinput() else stopUinput()
     }
 
+    /**
+     * 是否禁止自动回退。开启后，内核注入请求了但设备没建起来时，事件会被丢弃，
+     * 不会退回 injectInputEvent；关闭才允许自动降级。只影响“已请求内核注入”的情况，
+     * 用户手动关闭内核注入时仍走系统注入接口（属于手动回退）。
+     */
+    fun setUinputNoFallback(enabled: Boolean) {
+        uinputNoFallback.value = enabled
+        shizukuSystemServerAPi.noFallback = enabled
+        scope.launch { dataStoreManager.save(DataStoreManager.UINPUT_NO_FALLBACK, enabled) }
+    }
+
     /** 尝试建立内核输入设备。返回是否成功。 */
     fun startUinput(): Boolean {
+        // 先把“意图”传给注入层：即使随后建立失败，严格模式也能据此拒绝回退。
+        shizukuSystemServerAPi.uinputRequested = true
+        shizukuSystemServerAPi.noFallback = uinputNoFallback.value
         if (shizukuSystemServerAPi.uinputEnabled) {
             uinputActive.value = true
             return true
@@ -2647,6 +2771,7 @@ class FloatingWindowStateManager @Inject constructor(
     }
 
     fun stopUinput() {
+        shizukuSystemServerAPi.uinputRequested = false
         runCatching { shizukuSystemServerAPi.stopUinput() }
         uinputActive.value = false
     }
@@ -3236,6 +3361,12 @@ class FloatingWindowStateManager @Inject constructor(
                 // Consume UP too, otherwise Escape can close the window after capture.
                 return true
             }
+            // 没有绑定对话框时，编辑态也允许 1/2 换位、X 还原：用户经常是在编辑面板
+            // 里确认这两个按钮的位置。旧实现直接 return false，按 1/2/X 全都没反应，
+            // 退出编辑后锁存位还停在「已换位」，看起来就是换位功能坏掉了。
+            if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0 &&
+                applyQuickSwap(keyEvent.keyCode)
+            ) return true
             return false
         }
         // F 滚轮操控：默认滚轮键走 ACTION_SCROLL，这里补上用户改绑的键盘触发键。
@@ -3314,14 +3445,21 @@ class FloatingWindowStateManager @Inject constructor(
         ) {
             return true
         }
-        if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0 &&
-            !eventHandler.isMacroTrigger(keyEvent.keyCode)) {
-            // 连按落点：本体照常映射，第 2/3/4 次快速按下时额外点击预设位置。
-            handleExtraTap(keyEvent.keyCode)
-            // 换位优先：1/2 / X 命中时先生效，按键本身仍继续透传给游戏。
-            val swapped = applyQuickSwap(keyEvent.keyCode)
-            // 预设级按 3 切近战负责整段注入，命中时吞掉原始 3，避免再点一次。
-            if (!swapped && runTapSequence234(keyEvent.keyCode)) return true
+        if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
+            if (eventHandler.isMacroTrigger(keyEvent.keyCode)) {
+                // 点击宏占用 1/2/X 时换位会被整段跳过（宏优先，行为不变），
+                // 但至少留一条日志：否则用户只看到「换位有时候没反应」。
+                if (keyEvent.keyCode in SWAP_RESTORE_KEYS || keyEvent.keyCode == SWAP_TOGGLE_KEY) {
+                    Log.i(TAG, "quickSwap skipped: ${keyEvent.keyCode} is a macro trigger")
+                }
+            } else {
+                // 连按落点：本体照常映射，第 2/3/4 次快速按下时额外点击预设位置。
+                handleExtraTap(keyEvent.keyCode)
+                // 换位优先：1/2 / X 命中时先生效，按键本身仍继续透传给游戏。
+                val swapped = applyQuickSwap(keyEvent.keyCode)
+                // 预设级按 3 切近战负责整段注入，命中时吞掉原始 3，避免再点一次。
+                if (!swapped && runTapSequence234(keyEvent.keyCode)) return true
+            }
         }
         // 批量落点：按键松开后才真正开始点击，延迟从松开时刻算起。
         if (keyEvent.action == KeyEvent.ACTION_UP) {
@@ -3543,3 +3681,11 @@ class FloatingWindowStateManager @Inject constructor(
 private const val LEGACY_KEYCODE_LMC = 64
 private const val LEGACY_KEYCODE_RMC = 128
 private const val LEGACY_KEYCODE_MMC = 256
+
+/**
+ * 宏收尾保险的等待时间（ms）。
+ *
+ * 宏最后一步点武器槽时，那一下经常正好落在游戏切枪动画/冷却里被吞掉，表现为
+ * 「快速切枪后没回到主武器」。等一个动画长度后再补点同一个槽位，留出余量。
+ */
+private const val MACRO_FINAL_SETTLE_MS = 150L

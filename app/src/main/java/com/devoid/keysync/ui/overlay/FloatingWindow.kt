@@ -625,6 +625,12 @@ fun ItemsContainer(
                     mutableFloatStateOf(target.startBiasPercent.toFloat().coerceIn(0f, 100f))
                 }
                 var releaseTap by remember(target.id) { mutableStateOf(target.releaseTap) }
+                var releaseTapDelayMin by remember(target.id) {
+                    mutableIntStateOf(target.releaseTapDelayMinMs.coerceIn(0, 300))
+                }
+                var releaseTapDelayMax by remember(target.id) {
+                    mutableIntStateOf(target.releaseTapDelayMaxMs.coerceIn(0, 300))
+                }
                 Column(Modifier.padding(24.dp).widthIn(min = 240.dp)) {
                     Text("方向随机偏移", style = MaterialTheme.typography.titleMedium)
                     Text("±${String.format("%.1f", angleJitter)}°（每次换向重新采样）")
@@ -656,17 +662,48 @@ fun ItemsContainer(
                     Spacer(Modifier.size(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("松手补按一次 S", style = MaterialTheme.typography.titleMedium)
+                            Text("松手后轻点一下", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "疾跑松手回中之后，从回中圆内的随机落点再真按一下 S" +
-                                    "（按下 → 推向 S → 抬起）。用于取消游戏残留的奔跑状态；" +
-                                    "关闭则回中后直接抬指。",
+                                "疾跑松手立即抬指（不再画回中轨迹），然后在下面的随机延迟内，" +
+                                    "于回中与出发点范围圆里轻点一下（按下再抬起，不带任何方向）。" +
+                                    "用于解除游戏残留的奔跑状态；关闭则松手直接结束。",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                         Switch(
                             checked = releaseTap,
                             onCheckedChange = { releaseTap = it }
+                        )
+                    }
+                    if (releaseTap) {
+                        Text(
+                            "延迟：${releaseTapDelayMin}–${releaseTapDelayMax} ms（每次随机）",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Slider(
+                            value = releaseTapDelayMin.toFloat().coerceIn(0f, 300f),
+                            onValueChange = {
+                                releaseTapDelayMin = it.roundToInt().coerceIn(0, 300)
+                                if (releaseTapDelayMax < releaseTapDelayMin) {
+                                    releaseTapDelayMax = releaseTapDelayMin
+                                }
+                            },
+                            valueRange = 0f..300f,
+                            steps = 59,
+                        )
+                        Slider(
+                            value = releaseTapDelayMax.toFloat().coerceIn(0f, 300f),
+                            onValueChange = {
+                                releaseTapDelayMax = it.roundToInt()
+                                    .coerceIn(releaseTapDelayMin, 300)
+                            },
+                            valueRange = 0f..300f,
+                            steps = 59,
+                        )
+                        Text(
+                            "两条滑杆分别是延迟下限/上限（5ms 一档）。太短会像松手瞬间多点了一下，" +
+                                "太长会变成滞后的一次独立触摸；默认 20–40ms。",
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                     Spacer(Modifier.size(12.dp))
@@ -734,6 +771,8 @@ fun ItemsContainer(
                                 angleJitter = 4f
                                 startBias = 30f
                                 releaseTap = true
+                                releaseTapDelayMin = 20
+                                releaseTapDelayMax = 40
                                 forward = ((target.w - target.center).getDistance() * 1.5f)
                                     .coerceIn(10f, 1000f)
                                 side = ((target.d - target.center).getDistance() * 1.5f)
@@ -751,6 +790,13 @@ fun ItemsContainer(
                                 target.angleJitterDeg = angleJitter.coerceIn(0f, 20f)
                                 target.startBiasPercent = startBias.roundToInt().coerceIn(0, 100)
                                 target.releaseTap = releaseTap
+                                target.releaseTapDelayMinMs =
+                                    releaseTapDelayMin.coerceIn(0, 300)
+                                target.releaseTapDelayMaxMs =
+                                    releaseTapDelayMax.coerceIn(
+                                        target.releaseTapDelayMinMs,
+                                        300
+                                    )
                                 target.rangeScale = rangeScale.coerceIn(0.3f, 2f)
                                 configuringWasd = null
                                 wasdSprintPreview = null

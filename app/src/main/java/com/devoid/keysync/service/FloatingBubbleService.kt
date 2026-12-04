@@ -569,9 +569,23 @@ class FloatingBubbleService : Service() {
      *
      * 主窗口在播放态是 NOT_TOUCHABLE，所以停止按钮只能放在独立的 overlay 小窗里。
      */
+    /** 上一次已提示过的回放错误，避免 collect 重复弹同一个 Toast。 */
+    private var lastReplayError: String? = null
+
     private fun observeReplayState() {
         scope.launch {
             ReplayCoordinator.state.collect { st ->
+                // 倒计时结束后才发现的问题（例如方向已变化）：这时用户已经在游戏里，
+                // 回放库页面的 Snackbar 看不到，只能靠悬浮窗 Toast 告知。
+                st.error?.let { msg ->
+                    if (msg != lastReplayError) {
+                        lastReplayError = msg
+                        Toast.makeText(this@FloatingBubbleService, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+                if (st.error == null && st.phase != ReplayCoordinator.Phase.IDLE) {
+                    lastReplayError = null
+                }
                 when (st.phase) {
                     ReplayCoordinator.Phase.IDLE -> replayPill.hide()
                     ReplayCoordinator.Phase.COUNTDOWN -> replayPill.show(

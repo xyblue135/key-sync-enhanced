@@ -146,7 +146,10 @@ fun SettingsScreen(
     uinputEnabled: Boolean = false,
     uinputActive: Boolean = false,
     uinputError: String? = null,
+    /** 禁止自动回退：uinput 失败时丢弃事件，而不是退回 injectInputEvent。 */
+    uinputNoFallback: Boolean = true,
     onSetUinputEnabled: (Boolean) -> Unit = {},
+    onSetUinputNoFallback: (Boolean) -> Unit = {},
     /** 光标渲染刷新率（Hz），默认 60；只影响显示。 */
     cursorRenderHz: Int = 60,
     onSetCursorRenderHz: (Int) -> Unit = {},
@@ -542,6 +545,23 @@ fun SettingsScreen(
                             }
                         )
                     }
+                    if (uinputEnabled) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("禁止自动回退", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "内核注入已请求但设备没建起来时，直接丢弃输入，不退回 injectInputEvent。" +
+                                        "关闭后恢复“失败自动回退”。",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = uinputNoFallback,
+                                onCheckedChange = onSetUinputNoFallback
+                            )
+                        }
+                    }
                     if (showUinputConfirm) {
                         AlertDialog(
                             onDismissRequest = { showUinputConfirm = false },
@@ -555,7 +575,8 @@ fun SettingsScreen(
                                         "需要注意：\n" +
                                         "• 名为「屏幕助手」的真实输入设备会出现在系统设备列表里；\n" +
                                         "• 服务重启后约 1 秒内按键无响应（设备重新枚举）；\n" +
-                                        "• 建立失败会自动退回普通注入，功能不受影响；\n" +
+                                        "• 建立失败时：默认丢弃输入并在首页警示（禁止自动回退），" +
+                                        "可在下方开关里允许自动回退；\n" +
                                         "• 依赖 Shizuku 已授权，撤销授权后立即失效；\n" +
                                         "• 属于实验功能，出问题时优先关闭它再排查。",
                                     style = MaterialTheme.typography.bodyMedium
@@ -2072,9 +2093,9 @@ private fun ProfileAssistCard(
             }
             if (AssistSection.ASSIST in sections) {
             AssistSwitchRow(
-                title = "R ↔ 右键（1/2 换位 / X 还原）",
-                desc = "按 1、2 任意一个让 R 与鼠标右键按钮交换位置，按 X 各自归位。交换立即生效、不重建触点，" +
-                    "所以不会断触或卡刀；3/4 固定用于近战流程，不参与换位；已换位时再按只当普通按键透传。锁存状态随预设保存，重启后保持。",
+                title = "R ↔ 右键（X 换位 / 1、2 归位）",
+                desc = "按 X 让 R 与鼠标右键按钮交换位置，按 1、2 任意一个各自归位。交换立即生效、不重建触点，" +
+                    "所以不会断触或卡刀；3/4 固定用于近战流程，不参与换位；已换位时再按 X 只当普通按键透传。锁存状态随预设保存，重启后保持。",
                 checked = draft.quickSwapEnabled,
                 onToggle = {
                     onDraftChange(draft.copy(quickSwapEnabled = !draft.quickSwapEnabled))
@@ -2139,10 +2160,11 @@ private fun ProfileAssistCard(
             }
             if (AssistSection.MACROS in sections) {
             AssistSwitchRow(
-                title = "快速切枪宏（默认 Alt+9）",
+                title = "快速切枪宏（默认 Alt+9 · 涉及换位）",
                 desc = "按触发键执行自定义按键序列（默认内置 G502 快速切枪序列）。中间每一步直接注入触点，" +
-                    "不参与 R/右键换位、不改变锁存，宏里的 1/X 不会把按钮翻来翻去；" +
-                    "宏正常跑完后，如果最后一步是 1/2，会补一次换位（默认序列以 1 结尾）；最多 128 步。",
+                    "跑的过程中不参与 R/右键换位；跑完会自动归位（R / 右键回到初始布局）——" +
+                    "这是唯一涉及换位的宏，合盾 / 扇贝盾这类宏即使序列里有 X 也不会动布局；" +
+                    "最后一步点 1/2 时，会在切枪动画结束后补点一次同一槽位，确保停在主武器上；最多 128 步。",
                 checked = draft.keyMacro.enabled,
                 onToggle = {
                     onDraftChange(

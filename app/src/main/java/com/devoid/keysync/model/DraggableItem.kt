@@ -85,13 +85,17 @@ data class VariableKey(
          */
         var startBiasPercent: Int = 30,
         /**
-         * 疾跑松手回中之后，再补按一次 S。
+         * 疾跑松手回中之后，再轻点一下回中圆内的随机位置（不带方向）。
          *
-         * 落点接着用回中圆内的随机点，按下后沿 S 方向推出一小段再抬起；读起来是
-         * 一次「后退一步」，用于取消某些游戏松手后仍残留的奔跑状态。默认开启。
-         * 字段名沿用旧的 releaseTap，避免已保存的预设丢配置。
+         * 用于解除某些游戏松手后仍残留的奔跑状态。只发一次空点，不推任何方向，
+         * 避免第二根触点把摇杆反向推一下造成奇怪位移。字段名沿用旧的 releaseTap，
+         * 避免已保存的预设丢配置。
          */
         var releaseTap: Boolean = true,
+        /** 轻点前的随机延迟下限（ms），默认 20。0 表示回中抬指后立刻点。 */
+        var releaseTapDelayMinMs: Int = 20,
+        /** 轻点前的随机延迟上限（ms），默认 40；小于下限时按下限处理。 */
+        var releaseTapDelayMaxMs: Int = 40,
         /**
          * 摇杆范围倍数：触点相对中心推出的距离乘上它。
          * 1f = 与按键布局一致；>1 更靠外（更容易触发满速），<1 更靠内。
@@ -102,7 +106,8 @@ data class VariableKey(
         override fun copy(id: Int, position: Offset): DraggableItem =
             WASDGroup(
                 id, position, scale, sprintScale, center, w, a, s, d,
-                sprintForwardDistance, sprintSideDistance, centerJitterPercent, angleJitterDeg, startBiasPercent, releaseTap, rangeScale, anchorPosition,
+                sprintForwardDistance, sprintSideDistance, centerJitterPercent, angleJitterDeg, startBiasPercent, releaseTap,
+                releaseTapDelayMinMs, releaseTapDelayMaxMs, rangeScale, anchorPosition,
             )
     }
 

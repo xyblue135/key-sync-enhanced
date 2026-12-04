@@ -1,11 +1,16 @@
 package com.devoid.keysync.ui
 
 import android.graphics.drawable.Drawable
+import android.hardware.input.InputManager
+import android.provider.Settings
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -235,6 +240,11 @@ fun MainScreen(
     // baseline. The last two are what explain a layout that "moved by itself".
     val overlayViewport by viewModel.overlayViewport.collectAsState()
     val layoutBaseline by viewModel.activeLayoutBaseline.collectAsState()
+    val uinputEnabled by viewModel.uinputSetting.collectAsState()
+    val uinputActive by viewModel.uinputActive.collectAsState()
+    val uinputError by viewModel.uinputError.collectAsState()
+    val uinputNoFallback by viewModel.uinputNoFallback.collectAsState()
+    val shizukuState by viewModel.shizukuState.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -430,6 +440,21 @@ fun MainScreen(
                         )
                     }
                 }
+            )
+            InjectionFallbackBanner(
+                uinputEnabled = uinputEnabled,
+                uinputActive = uinputActive,
+                uinputError = uinputError,
+                uinputNoFallback = uinputNoFallback,
+                serviceRunning = overlayViewport != null,
+            )
+            EnvironmentCheckCard(
+                shizukuRunning = shizukuState is MainActivityViewModel.UiState.ShizukuRunning,
+                overlayRunning = overlayViewport != null,
+                uinputEnabled = uinputEnabled,
+                uinputActive = uinputActive,
+                uinputError = uinputError,
+                uinputNoFallback = uinputNoFallback,
             )
             if (apps.isEmpty()) {
                 EmptyGamesHint(
@@ -659,4 +684,299 @@ private fun AddGameSheet(
             }
         }
     }
+}
+
+/**
+ * 注入模式警示：内核 uinput 没起来时，所有输入都会退回 injectInputEvent
+ * （deviceId 对不上任何真实设备），检测风险显著升高，必须在首页直接看见。
+ */
+@Composable
+private fun InjectionFallbackBanner(
+    uinputEnabled: Boolean,
+    uinputActive: Boolean,
+    uinputError: String?,
+    uinputNoFallback: Boolean,
+    serviceRunning: Boolean,
+) {
+    // 服务没跑起来时 uinput 状态还不可信（可能就是还没初始化），此时不要报“回退”。
+    if (!serviceRunning) return
+    val requestedButDown = uinputEnabled && !uinputActive
+    val fellBack = requestedButDown && !uinputNoFallback
+    val blocked = requestedButDown && uinputNoFallback
+    val neverEnabled = !uinputEnabled
+    if (!fellBack && !blocked && !neverEnabled) return
+    val color = if (requestedButDown) Color(0xFFD32F2F) else Color(0xFFEF6C00)
+    ElevatedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = color.copy(alpha = 0.14f)
+        )
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                text = when {
+                    blocked -> "内核注入不可用 — 已阻止自动回退"
+                    fellBack -> "内核注入已回退 — 当前不是真实设备"
+                    else -> "内核注入未开启 — 当前走回退路径"
+                },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = color
+            )
+            Text(
+                modifier = Modifier.padding(top = 4.dp),
+                text = when {
+                    blocked -> "输入已被丢弃，不会退回 injectInputEvent。${uinputError ?: "uinput 建立失败"}。" +
+                        "请检查 Shizuku 授权后重新开启，或手动关闭内核注入改走系统注入接口。"
+                    fellBack -> "${uinputError ?: "uinput 建立失败"}。现在所有输入都走 injectInputEvent，" +
+                        "deviceId 对不上任何真实设备；请检查 Shizuku 授权后重新开启内核级注入。"
+                    else -> "现在所有输入都走 injectInputEvent，不是真实设备。建议到设置里开启「内核级注入（uinput）」，" +
+                        "并确认 Shizuku 已授权。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private data class TouchDeviceInfo(
+    val name: String,
+    val hasPressure: Boolean,
+    val hasSize: Boolean,
+)
+
+/**
+ * 首页环境检查：点一下向下展开。
+ *
+ * 只读、无副作用；设备信息在进入页面时枚举一次。
+ */
+@Composable
+private fun EnvironmentCheckCard(
+    shizukuRunning: Boolean,
+    overlayRunning: Boolean,
+    uinputEnabled: Boolean,
+    uinputActive: Boolean,
+    uinputError: String?,
+    uinputNoFallback: Boolean,
+) {
+    val context = LocalContext.current
+    val overlayPermission = remember { Settings.canDrawOverlays(context) }
+    // null = 还没扫描过。App 刚打开、悬浮窗服务还没起来时，不能急着下“内核不可用”的结论。
+    var devices by remember { mutableStateOf<List<TouchDeviceInfo>?>(null) }
+
+    fun scanDevices() {
+        val manager: InputManager? = context.getSystemService(InputManager::class.java)
+        devices = if (manager == null) emptyList() else
+            manager.inputDeviceIds.toList()
+                .mapNotNull { id -> manager.getInputDevice(id) }
+                .filter { it.sources and InputDevice.SOURCE_TOUCHSCREEN != 0 }
+                .map { device ->
+                    TouchDeviceInfo(
+                        name = device.name,
+                        hasPressure = device.getMotionRange(MotionEvent.AXIS_PRESSURE) != null,
+                        hasSize = device.getMotionRange(MotionEvent.AXIS_SIZE) != null,
+                    )
+                }
+    }
+
+    // 服务真正跑起来之后再自动检查一次；未运行时保持“未扫描”，避免误报。
+    LaunchedEffect(overlayRunning) {
+        if (overlayRunning && devices == null) scanDevices()
+    }
+
+    val scanned = devices
+    val deviceList = scanned ?: emptyList()
+    val duplicateGroups = deviceList.groupBy { it.name }.count { it.value.size > 1 }
+    val withPressure = deviceList.count { it.hasPressure }
+    val withSize = deviceList.count { it.hasSize }
+    val (injectText, injectOk) = when {
+        scanned == null && !overlayRunning -> "未扫描" to null
+        !uinputEnabled -> "injectInputEvent（未开启内核注入）" to false
+        uinputActive -> "内核 uinput（真实设备）" to true
+        else -> "已回退 injectInputEvent（高风险）" to false
+    }
+    var expanded by remember { mutableStateOf(false) }
+    val summary = when {
+        scanned == null && !overlayRunning -> "未扫描"
+        injectOk == false -> "有风险"
+        !shizukuRunning -> "Shizuku 未运行"
+        else -> "正常"
+    }
+    ElevatedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "环境检查",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when (summary) {
+                        "正常" -> Color(0xFF2E7D32)
+                        "未扫描" -> Color(0xFF9E9E9E)
+                        else -> Color(0xFFC62828)
+                    }
+                )
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .rotate(if (expanded) 90f else 0f)
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                    HorizontalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "只读检查，不改变任何配置",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { scanDevices() }) { Text("重新检查") }
+                    }
+                    EnvRow("Shizuku", if (shizukuRunning) "运行中" else "未运行", shizukuRunning)
+                    EnvRow("悬浮窗权限", if (overlayPermission) "已授权" else "未授权", overlayPermission)
+                    EnvRow("悬浮窗服务", if (overlayRunning) "运行中" else "未运行", overlayRunning)
+                    EnvRow("注入模式", injectText, injectOk)
+                    EnvRow(
+                        "uinput 自启",
+                        if (uinputEnabled) "已开启（服务启动时自动拉起）" else "未开启",
+                        uinputEnabled
+                    )
+                    EnvRow(
+                        "回退策略",
+                        if (uinputNoFallback) "禁止自动回退（失败即丢弃）" else "允许自动回退",
+                        uinputNoFallback
+                    )
+                    EnvRow(
+                        "触摸屏设备",
+                        when {
+                            scanned == null -> "未扫描"
+                            deviceList.isEmpty() -> "未枚举到"
+                            else -> "${deviceList.size} 台" +
+                                if (duplicateGroups > 0) "，$duplicateGroups 组同名" else ""
+                        },
+                        if (scanned == null) null
+                        else deviceList.isNotEmpty() && duplicateGroups == 0
+                    )
+                    EnvRow(
+                        "压力/面积上报",
+                        when {
+                            scanned == null -> "未扫描"
+                            deviceList.isEmpty() -> "—"
+                            else -> "$withPressure/${deviceList.size} 台有压力，" +
+                                "$withSize/${deviceList.size} 台有面积" +
+                                if (withPressure == deviceList.size) "" else
+                                    "（本机真实面板同样不上报时属正常，不要补齐）"
+                        },
+                        null
+                    )
+                    if (uinputError != null && !uinputActive) {
+                        Text(
+                            modifier = Modifier.padding(top = 4.dp),
+                            text = "uinput 错误：$uinputError",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFC62828)
+                        )
+                    }
+                    Text(
+                        modifier = Modifier.padding(top = 10.dp),
+                        text = "检测风险说明",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                    EnvNote(
+                        "同名设备：虚拟屏与真实屏同名时，游戏用 InputDevice 枚举就能看到两台。" +
+                            "纯键鼠全程不碰屏幕时影响小；但同一局里用手点过屏幕，就会同时出现真实 deviceId " +
+                            "和虚拟 deviceId 的触摸序列——这是确定性证据，风险最高。"
+                    )
+                    EnvNote(
+                        "能力集：缺少压力/面积上报，部分游戏会比对 getMotionRanges()。" +
+                            "不过低端真实屏也可能不上报，单凭这条容易误判，属于中等风险。"
+                    )
+                    EnvNote(
+                        "phys 为空：公开 API 拿不到 phys，基本只有 shell/系统进程能看，" +
+                            "且真实设备的 phys 也可能为空或是杂格式，误判风险很高。"
+                    )
+                    EnvNote(
+                        "扩展坞：建议先插好扩展坞和键盘，再打开本软件。反过来的话，插入瞬间可能切换输入设备、" +
+                            "抢走悬浮窗焦点，按键会短暂失效；插拔时还不要同时切换 HDMI 输出或分辨率，否则触点会错位。"
+                    )
+                    if (!deviceList.isEmpty()) {
+                        Text(
+                            modifier = Modifier.padding(top = 8.dp),
+                            text = "触摸设备：" + deviceList.joinToString("；") { it.name },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EnvRow(label: String, value: String, ok: Boolean?) {
+    val dot = when (ok) {
+        true -> Color(0xFF2E7D32)
+        false -> Color(0xFFC62828)
+        null -> Color(0xFF9E9E9E)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            Modifier
+                .padding(top = 5.dp)
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(dot)
+        )
+        Text(
+            text = label,
+            modifier = Modifier
+                .padding(start = 8.dp)
+                .weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun EnvNote(text: String) {
+    Text(
+        modifier = Modifier.padding(top = 6.dp),
+        text = "• $text",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }

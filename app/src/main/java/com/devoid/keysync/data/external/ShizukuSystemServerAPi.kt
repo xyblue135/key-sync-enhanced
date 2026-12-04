@@ -97,6 +97,13 @@ class ShizukuSystemServerAPi(private val context: Context) {
                     return
                 }
             }
+            // 用户明确要求内核注入、但设备没建起来：严格模式下**不允许**自动降级。
+            // injectInputEvent 的 deviceId 不是真实设备，等于主动暴露；宁可丢弃事件
+            // 让用户看到首页警示，也不要静默降级。手动关闭内核注入开关才会走这里。
+            if (noFallback && uinputRequested && event is MotionEvent) {
+                Log.w(TAG, "uinput requested but unavailable; event dropped (fallback disabled)")
+                return
+            }
             injectInputEvent(event)
         }
     }
@@ -144,6 +151,21 @@ class ShizukuSystemServerAPi(private val context: Context) {
     /** 是否启用内核级注入。由设置项控制，默认关闭（需用户显式确认）。 */
     @Volatile
     var uinputEnabled: Boolean = false
+
+    /**
+     * 用户“想走内核注入”的意图。与 [uinputEnabled] 的区别：
+     * 后者是**实际建立成功**，前者只表示设置里开着。
+     * 严格模式靠它区分“用户开了但失败”和“用户手动关闭”。
+     */
+    @Volatile
+    var uinputRequested: Boolean = false
+
+    /**
+     * 禁止自动回退：请求了内核注入但设备不可用时，直接丢弃 MotionEvent，
+     * 不退回 injectInputEvent。默认开启。
+     */
+    @Volatile
+    var noFallback: Boolean = true
 
     /** 启动内核级注入守护进程；失败返回 false，调用方应回退到注入路径。 */
     fun startUinput(deviceName: String): Boolean {

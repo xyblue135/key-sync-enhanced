@@ -250,6 +250,7 @@ class MainActivity : ComponentActivity() {
                     val uinputEnabled by viewModel.uinputSetting.collectAsStateWithLifecycle()
                     val uinputActive by viewModel.uinputActive.collectAsStateWithLifecycle()
                     val uinputError by viewModel.uinputError.collectAsStateWithLifecycle()
+                    val uinputNoFallback by viewModel.uinputNoFallback.collectAsStateWithLifecycle()
                         val statusBarVisible by viewModel.statusBarVisible.collectAsStateWithLifecycle()
                         val mouseJumpThresholdPx by viewModel.mouseJumpThresholdPx.collectAsStateWithLifecycle()
                         val mouseModeLatch by viewModel.mouseModeLatch.collectAsStateWithLifecycle()
@@ -350,7 +351,9 @@ class MainActivity : ComponentActivity() {
                             uinputEnabled = uinputEnabled,
                             uinputActive = uinputActive,
                             uinputError = uinputError,
+                            uinputNoFallback = uinputNoFallback,
                             onSetUinputEnabled = viewModel::setUinputEnabled,
+                            onSetUinputNoFallback = viewModel::setUinputNoFallback,
                             statusBarVisible = statusBarVisible,
                             onSetStatusBarVisible = viewModel::setStatusBarVisible,
                             mouseJumpThresholdPx = mouseJumpThresholdPx,

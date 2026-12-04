@@ -113,6 +113,13 @@ class DataStoreManager internal constructor(
          * 失败会退回 injectInputEvent。
          */
         val UINPUT_ENABLED = booleanPreferencesKey("uinput_enabled")
+
+        /**
+         * 禁止自动回退：内核注入已请求但设备没建起来时，直接丢弃事件，
+         * 不退回 injectInputEvent（那条路径的 deviceId 不是真实设备）。
+         * 默认开启；关闭后恢复旧的“失败自动回退”行为。
+         */
+        val UINPUT_NO_FALLBACK = booleanPreferencesKey("uinput_no_fallback")
         /** 光标渲染刷新率（Hz），默认 60；只影响显示，不影响鼠标逻辑。 */
         val CURSOR_RENDER_HZ = intPreferencesKey("cursor_render_hz")
 

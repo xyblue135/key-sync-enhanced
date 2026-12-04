@@ -301,7 +301,9 @@ class MainActivityViewModel @Inject constructor(
     val uinputSetting: StateFlow<Boolean> = stateManager.uinputSetting
     val uinputActive: StateFlow<Boolean> = stateManager.uinputActive
     val uinputError: StateFlow<String?> = stateManager.uinputError
+    val uinputNoFallback: StateFlow<Boolean> = stateManager.uinputNoFallback
     fun setUinputEnabled(enabled: Boolean) = stateManager.setUinputEnabled(enabled)
+    fun setUinputNoFallback(enabled: Boolean) = stateManager.setUinputNoFallback(enabled)
     fun setStatusBarVisible(visible: Boolean) = stateManager.setStatusBarVisible(visible)
     fun setMouseJumpThreshold(px: Int) = stateManager.setMouseJumpThreshold(px)
     fun setMouseModeLatch(enabled: Boolean) = stateManager.setMouseModeLatch(enabled)
