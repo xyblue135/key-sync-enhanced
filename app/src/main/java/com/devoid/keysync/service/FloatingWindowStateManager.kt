@@ -1167,7 +1167,7 @@ class FloatingWindowStateManager @Inject constructor(
     }
 
     /**
-     * 连按落点触发：第 N 次按下（N≥2）额外点击该键的第 N-1 个落点，最多 3 个。
+     * 连按落点触发：第 N 次按下（N≥2）额外点击该键的第 N-1 个落点，最多 6 个。
      * 本体映射不受影响，由调用方继续走普通按键流程。
      */
     private fun handleExtraTap(keyCode: Int) {
