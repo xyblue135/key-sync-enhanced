@@ -2102,28 +2102,14 @@ class FloatingWindowStateManager @Inject constructor(
         // 第二次按下：收回光标。
         mapToggleOpen = false
         fInteractArmedAt = 0L
-        val esc = _containerItems.value.firstOrNull {
-            it.boundKeyCode() == KeyEvent.KEYCODE_ESCAPE
-        }
-        val closeCenter = esc?.let { item ->
-            // 必须点按钮中心：position 是左上角，直接点过去会偏半个按钮，
-            // 落在地图画布上就会把玩家的标记改到那个位置。
-            item.touchCenter ?: run {
-                val size = (item as? DraggableItem.FixedKey)?.size ?: 0
-                item.position + Offset(size / 2f, size / 2f)
+        // 点 ESC 的映射按钮：落点复用该按钮自己的拟人化分布（和手按普通映射一致），
+        // 不是固定正中心。等触点抬起、地图收完，再切回射击模式，避免瞄准触点
+        // 按在还开着的地图上、把玩家的标记改到准心位置。
+        eventHandler.tapMappedKey(KeyEvent.KEYCODE_ESCAPE) {
+            scope.launch {
+                delay(150L)
+                eventHandler.setShootingModeEnabled(true)
             }
-        }
-        if (closeCenter != null) {
-            // 等 ESC 触点真正抬起、地图收完，再切回射击模式。否则瞄准触点会在
-            // 地图还开着的时候按下去，游戏把这次按下当成地图点击，标记就被改到准心位置。
-            eventHandler.tapExtraPointsSequential(listOf(closeCenter), 0L, 0L) {
-                scope.launch {
-                    delay(150L)
-                    eventHandler.setShootingModeEnabled(true)
-                }
-            }
-        } else {
-            eventHandler.setShootingModeEnabled(true)
         }
         return true
     }

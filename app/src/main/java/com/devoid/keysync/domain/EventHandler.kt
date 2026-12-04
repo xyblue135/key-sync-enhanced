@@ -129,11 +129,14 @@ class EventHandler(
      *
      * [onFinished] 只在全部落点正常跑完时回调；序列被取消（快速连按、切预设、
      * 关功能）时不回调，由新的调用方自己负责后续动作。
+     * [humanize] 为 false 时不再叠加脚本落点抖动——调用方已经采过按钮落点了
+     * （见 [tapMappedKey]），再抖一次会偏离按钮遮罩。
      */
     fun tapExtraPointsSequential(
         points: List<Offset>,
         initialDelayMs: Long,
         intervalMs: Long,
+        humanize: Boolean = true,
         onFinished: (() -> Unit)? = null,
     ) {
         cancelExtraTapSequence()
@@ -146,7 +149,8 @@ class EventHandler(
                     val pointer = extraTapPointerBase + (extraTapCursor++ % 8)
                     extraTapInFlightPointer = pointer
                     // 每个落点单独采样：连按多个落点时不会每次都落在同一像素。
-                    eventInjector.injectPointer(pointer, scriptedLanding(position), scripted = true)
+                    val target = if (humanize) scriptedLanding(position) else clampToScreen(position)
+                    eventInjector.injectPointer(pointer, target, scripted = true)
                     delay(sampleMacroHoldDuration().coerceIn(30L, 200L))
                     if (extraTapInFlightPointer == pointer) {
                         eventInjector.releasePointer(pointer, scripted = true)
@@ -162,6 +166,22 @@ class EventHandler(
                     extraTapInFlightPointer = null
                 }
             }
+        }
+    }
+
+    /**
+     * 点击一个已映射的按键，落点复用该按钮的拟人化分布（与玩家手按/普通映射一致），
+     * 不是固定正中心。用于 M 键关地图这类需要“点一下某个映射按钮”的场景。
+     */
+    fun tapMappedKey(keyCode: Int, onFinished: (() -> Unit)? = null) {
+        val map = keyMap[keyCode]
+        if (map == null) {
+            onFinished?.invoke()
+            return
+        }
+        val point = clampToScreen(map.position + jitterOffset(map))
+        tapExtraPointsSequential(listOf(point), 0L, 0L, humanize = false) {
+            onFinished?.invoke()
         }
     }
 
