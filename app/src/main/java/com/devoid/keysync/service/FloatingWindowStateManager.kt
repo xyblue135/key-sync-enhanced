@@ -2105,8 +2105,26 @@ class FloatingWindowStateManager @Inject constructor(
         val esc = _containerItems.value.firstOrNull {
             it.boundKeyCode() == KeyEvent.KEYCODE_ESCAPE
         }
-        if (esc != null) eventHandler.tapExtraPoint(esc.position)
-        eventHandler.setShootingModeEnabled(true)
+        val closeCenter = esc?.let { item ->
+            // 必须点按钮中心：position 是左上角，直接点过去会偏半个按钮，
+            // 落在地图画布上就会把玩家的标记改到那个位置。
+            item.touchCenter ?: run {
+                val size = (item as? DraggableItem.FixedKey)?.size ?: 0
+                item.position + Offset(size / 2f, size / 2f)
+            }
+        }
+        if (closeCenter != null) {
+            // 等 ESC 触点真正抬起、地图收完，再切回射击模式。否则瞄准触点会在
+            // 地图还开着的时候按下去，游戏把这次按下当成地图点击，标记就被改到准心位置。
+            eventHandler.tapExtraPointsSequential(listOf(closeCenter), 0L, 0L) {
+                scope.launch {
+                    delay(150L)
+                    eventHandler.setShootingModeEnabled(true)
+                }
+            }
+        } else {
+            eventHandler.setShootingModeEnabled(true)
+        }
         return true
     }
 
