@@ -1,11 +1,10 @@
-
 ## 1. 项目是什么
 
-- 路径：`D:\2document\00_github\key-sync-enhanced`
-- 安卓端「键盘鼠标 → 触屏」映射工具：把物理键鼠输入翻译成游戏内的触摸事件并注入。
+安卓端「键盘鼠标 → 触屏」映射工具：把物理键鼠输入翻译成游戏内的触摸事件并注入。
+
 - 注入依赖 **Shizuku**（免 root 的 ADB 级权限），所以设备上必须先激活 Shizuku 并授权，另需「悬浮窗」权限。
 - **本产品不要求 root**：不需要 Magisk / KernelSU、不解锁 BL。注入走 Shizuku 的 ADB 级权限。
-  实验中的内核级注入（`/dev/uinput`）同样只用 shell 身份，见 §8.0 与 §8.1.3。
+  实验中的内核级注入（`/dev/uinput`）同样只用 shell 身份，见 §7.0 与 §7.3。
 - 这是 **KeySync 的增强分支**（enhanced fork），在原始运行时之上加了一层「预设层」，并持续做了可用性改造。
 
 构建配置（`app/build.gradle.kts`）：
@@ -63,18 +62,10 @@ uinput 自启、触摸屏设备数量/同名、压力与面积上报情况；内
 `injectInputEvent`；只有手动关闭内核注入开关，才走系统注入接口。该开关在设置页
 「内核级注入」下方，可随时改回“允许自动回退”。
 
-**三个设备指纹缺口的实际威胁并不相同：**
-
-| 缺口 | 谁能查 | 好查吗 | 误判风险 | 综合威胁 |
-|---|---|---|---|---|
-| 能力集缺 `ABS_MT_PRESSURE` / `TOUCH_MAJOR` / `TOOL_TYPE` | 任何 App，`InputDevice.getMotionRanges()` | 很好查 | 高（低端真实屏也可能不上报） | 中 |
-| `phys` 为空 | 基本只有 shell / 系统进程能看，公开 API 拿不到 phys | 难 | 很高（真实设备 phys 也可能为空或杂格式） | 低 |
-| 两台同名设备 | 任何 App，`InputDevice.getDeviceIds()` + `getName()` | 很好查 | 中（外接屏/厂商虚拟屏也可能同名） | 中高 |
-
-**真正的一票否决项是混合输入来源**：同一局里如果既用手直接点过屏幕（真实屏
-`deviceId`），又有键盘映射的移动（虚拟屏 `deviceId`），游戏只要记录「每个 deviceId
-首次出现的时间」就能判定。纯键鼠、全程不碰屏幕时这条不触发；一旦混合，几乎必被抓。
-能力集与设备名只是加分项。
+设备指纹、字段、行为与系统认证的完整暴露面，见 §1.0.3 的图；**真正的一票否决项是混合输入来源**：
+同一局里如果既用手直接点过屏幕（真实屏 `deviceId`），又有键盘映射的移动（虚拟屏
+`deviceId`），游戏只要记录「每个 deviceId 首次出现的时间」就能判定。纯键鼠、全程不碰
+屏幕时这条不触发；一旦混合，几乎必被抓。能力集与设备名只是加分项。
 
 **扩展坞的顺序也有影响**：建议**先插好扩展坞和键盘，再打开本软件**。反过来的话，
 插入瞬间系统可能切换输入设备、抢走悬浮窗焦点（按键会短暂失效，需要点一下悬浮球恢复）；
@@ -84,37 +75,46 @@ uinput 自启、触摸屏设备数量/同名、压力与面积上报情况；内
 
 GitHub 会直接渲染下面的 Mermaid 图。
 
-**整体链路：输入 → 解析 → 注入 → 系统**
+**整体链路：输入 → 解析 → 真实感整形 → 注入 → 系统**
 
 ```mermaid
 flowchart TD
     subgraph IN[输入层]
-        A1[键盘 / 鼠标<br/>悬浮窗 View 焦点]
-        A2[WASD + Shift]
-        A3[宏触发键<br/>如 Alt+9]
-        A4[回放库<br/>录制的绝对坐标轨迹]
-        A5[手指直接触摸<br/>真实面板]
+        A1["键盘 / 鼠标<br/>悬浮窗 View 焦点"]
+        A2["WASD + Shift"]
+        A3["宏触发键<br/>Alt+6 ~ Alt+9 / Alt+0"]
+        A4["回放库<br/>录制的绝对坐标轨迹"]
+        A5["手指直接触摸<br/>真实面板"]
     end
 
     subgraph CORE[状态与解析 - Kotlin]
-        B1[预设 KeyMap 解析<br/>键位 → 动作]
-        B2[手势状态机<br/>点击 / 长按 / 拖动]
-        B3[JoystickMotion<br/>固定摇杆 + 疾跑闸门]
-        B4[MacroExecutor<br/>序列 / 区间间隔]
-        B5[ReplayCoordinator<br/>倒计时 + 视口校验]
+        B1["预设 KeyMap 解析<br/>键位 → 动作"]
+        B2["手势状态机<br/>点击 / 长按 / 拖动"]
+        B3["JoystickMotion<br/>固定摇杆 + 疾跑闸门"]
+        B4["MacroExecutor<br/>序列 / 区间间隔"]
+        B5["ReplayCoordinator<br/>倒计时 + 视口校验"]
+    end
+
+    subgraph REAL[真实感层 domain/injection]
+        R1["TouchDeviceResolver<br/>真实触摸屏 deviceId"]
+        R2["TouchClock<br/>eventTime 反推采集延迟"]
+        R3["ContactDrift<br/>pressure / size / touchMajor"]
+        R4["LandingAnchor<br/>锚点 + Rayleigh 落点"]
+        R5["IntervalSampler<br/>对数正态按住时长"]
+        R6["InjectionPacer<br/>最小间隔 / 抬手冷却"]
     end
 
     subgraph INJ[注入层]
         C1{EventInjector}
-        C2[UinputDaemon<br/>shell 进程 keytap]
+        C2["UinputDaemon<br/>shell 进程 keytap"]
         C3[/dev/uinput<br/>虚拟同名触摸屏/]
-        C4[injectInputEvent<br/>回退路径]
-        CX[丢弃事件<br/>禁止自动回退时]
+        C4["injectInputEvent<br/>回退路径"]
+        CX["丢弃事件<br/>禁止自动回退时"]
     end
 
     subgraph SYS[Android 系统]
-        D1[InputReader / InputDispatcher]
-        D2[游戏进程<br/>收到 MotionEvent]
+        D1["InputReader / InputDispatcher"]
+        D2["游戏进程<br/>收到 MotionEvent"]
     end
 
     A1 --> B1
@@ -122,10 +122,15 @@ flowchart TD
     A3 --> B4
     A4 --> B5
     B1 --> B2
-    B2 --> C1
-    B3 --> C1
-    B4 --> C1
-    B5 --> C1
+    B2 --> R4
+    B3 --> R4
+    B4 --> R4
+    R4 --> R5
+    R5 --> R2
+    R2 --> R3
+    R3 --> R1
+    R1 --> R6
+    R6 --> C1
     C1 -->|内核注入已就绪| C2
     C2 --> C3
     C3 --> D1
@@ -140,7 +145,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    K[KeyEvent] --> Q1{光标模式 / 映射暂停?}
+    K[KeyEvent] --> Q1{光标模式?}
     Q1 -->|是| S1[吞掉事件<br/>只更新按键状态]
     Q1 -->|否| Q2{是宏触发键?}
     Q2 -->|是| M[执行宏序列<br/>宏优先于普通映射]
@@ -155,72 +160,88 @@ flowchart LR
 
 ### 1.0.3 检测面与现有规避手段（原理图）
 
-第一张图把「检测方能采集什么 → 命中哪个暴露点 → 现有手段覆盖到哪」串起来。
+一张图把「检测方能采集什么 → 命中哪个暴露点 → 现有手段覆盖到哪 → 哪些完全没手段」串起来。
+节点里直接标了对应 API / 文件路径，方便改代码时对号入座。
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph DET[检测方采集面]
-        D1[InputDevice 枚举<br/>name / capabilities / 数量]
-        D2[MotionEvent 属性<br/>deviceId / flags / pressure / historic]
-        D3[系统级 API<br/>厂商安全服务 / tainted 标记]
-        D4[行为统计<br/>轨迹 / 时序 / 宏间隔]
-        D5[环境扫描<br/>proc / 可执行文件]
+        D1["InputDevice 枚举<br/>getDeviceIds / getName / getMotionRanges"]
+        D2["MotionEvent 字段<br/>getDeviceId / getDevice / getSource<br/>eventTime 与 uptimeMillis 差 / getHistoricalSize<br/>pressure / size / touchMajor 分布"]
+        D3["时序形状<br/>事件簇 / 固定间隔 / 历史采样密度"]
+        D4["系统层认证<br/>tainted 标记 / TEE / Play Integrity"]
+        D5["厂商系统级 API<br/>小米安全开放服务 模拟点击检测"]
+        D6["环境扫描<br/>/proc/bus/input/devices / sysfs / adb / 包名"]
+        D7["权限组合<br/>悬浮窗 + QUERY_ALL_PACKAGES + 安装 APK + Shizuku"]
+        D8["行为统计模型<br/>落点方差 / 按住时长 / 轨迹曲率 / 宏节奏"]
     end
 
     subgraph GAP[仍然暴露的点]
-        G1[两台同名触摸屏<br/>virtual sysfs 路径]
-        G2[FLAG_WINDOW_IS_OBSCURED<br/>悬浮窗遮挡]
-        G3[injectInputEvent 回退<br/>deviceId 对不上真实设备]
-        G4[固定节拍<br/>宏 10ms / 采样 8ms / hist 4ms]
-        G5[混合输入来源<br/>真实手指 + 虚拟屏]
+        G1["能力集缺 ABS_MT_PRESSURE / TOUCH_MAJOR / TOOL_TYPE<br/>任何 App 用 getMotionRanges 就能查<br/>误判高：低端真实屏也不上报 → 威胁 中"]
+        G2["phys 为空<br/>公开 API 拿不到，基本只有 shell / 系统进程可读<br/>误判很高：真实设备也可能为空或杂格式 → 威胁 低"]
+        G3["两台同名触摸屏<br/>getDeviceIds + getName 即可枚举<br/>误判中：外接屏 / 厂商虚拟屏也可能同名 → 威胁 中高"]
+        G4["混合输入来源（一票否决）<br/>真实手指 deviceId 与虚拟屏 deviceId 同局出现<br/>记录每个 deviceId 首次出现时间即可判定"]
+        G5["injectInputEvent 回退<br/>deviceId = -1 / 0，getDevice 返回 null"]
+        G6["FLAG_WINDOW_IS_OBSCURED<br/>全屏悬浮窗与触点重叠"]
+        G7["固定节拍 / 事件簇<br/>宏 10ms、采样 8ms、hist 4ms 在同一毫秒连发"]
+        G8["轨迹与落点过于规整<br/>正圆轮盘 / 像素级固定落点 / 不收敛乱线"]
+        G9["系统层认证<br/>tainted 标记 / TEE 证明 / SafetyNet"]
+        G10["厂商模拟点击检测<br/>不公开判定标准，个人无法申请自测"]
+        G11["虚拟设备标识<br/>bus / vendor / product / sysfs 路径"]
+        G12["孤儿虚拟屏<br/>卸载重装后累积同名设备"]
     end
 
-    subgraph MIT[现有手段]
-        M1[同名 + bus/vendor/product 伪装]
-        M2[面板 raw 范围 + 像素映射]
-        M3[轨迹抖动 / 区间采样 / 随机落点]
-        M4[默认禁止自动回退]
-        M5[首页环境检查 + 回退警示]
+    subgraph MIT[现有规避手段]
+        M1["同名 + bus/vendor/product 伪装<br/>keytap.c 写 0x001c / 0 / 0"]
+        M2["面板 raw 范围 + 像素映射"]
+        M3["锚点 + Rayleigh 落点<br/>对数正态按住时长"]
+        M4["TouchClock 反推 13ms 延迟<br/>MOVE 补 1-3 个历史采样"]
+        M5["TouchDeviceResolver<br/>取真实触摸屏 deviceId"]
+        M6["默认禁止自动回退<br/>设备不可用就丢弃事件"]
+        M7["轮盘不规则闭合曲线<br/>贝塞尔换向 / 晃动收敛"]
+        M8["包名 / 窗口 title / 前台服务文案中性化"]
+        M9["首页环境检查 + 回退警示"]
+        M10["建新设备前清理孤儿 keytap 进程"]
+        X1["无有效手段<br/>只能避免混合操作或更换设备形态"]
     end
 
     D1 --> G1
-    D1 --> G5
-    D2 --> G2
+    D1 --> G3
+    D1 --> G11
+    D1 --> G4
+    D2 --> G4
     D2 --> G5
-    D3 --> G3
-    D4 --> G4
-    D5 --> G1
+    D2 --> G7
+    D2 --> G8
+    D3 --> G7
+    D4 --> G9
+    D5 --> G10
+    D6 --> G3
+    D6 --> G11
+    D6 --> G12
+    D7 --> G6
+    D8 --> G8
 
-    M1 -. 降低 .-> G1
-    M2 -. 对齐面板 .-> G1
-    M3 -. 降低 .-> G4
-    M4 -. 消除 .-> G3
-    M5 -. 可观测 .-> G3
+    M1 -. 降低 .-> G11
+    M1 -. 降低 .-> G3
+    M2 -. 对齐面板 .-> G3
+    M3 -. 降低 .-> G8
+    M4 -. 降低 .-> G7
+    M5 -. 消除 .-> G5
+    M6 -. 消除 .-> G5
+    M7 -. 降低 .-> G8
+    M8 -. 仅降权 .-> D7
+    M9 -. 可观测 .-> G5
+    M10 -. 消除 .-> G12
+
+    G4 --> X1
+    G9 --> X1
+    G10 --> X1
 ```
 
-第二张图是检测方的判定顺序，越靠上越接近「一票否决」，越靠下越依赖统计模型。
-
-```mermaid
-flowchart TD
-    A[游戏收到一次触摸] --> B{MotionEvent 带 tainted 标记?}
-    B -->|是| X1[确定性判定: 注入]
-    B -->|否| C{带 OBSCURED 标记?}
-    C -->|是| X2[强证据: 悬浮窗覆盖]
-    C -->|否| D{同局出现多个触摸 deviceId?}
-    D -->|是| X3[强证据: 混合输入来源]
-    D -->|否| E{触摸来自非开机设备或同名设备?}
-    E -->|是| X4[中等: 虚拟输入设备]
-    E -->|否| F{间隔与轨迹统计异常?}
-    F -->|是| X5[弱到中等: 行为模型]
-    F -->|否| OK[放行]
-```
-
-**结论**：`tainted`、遮挡标记、混合来源属于确定性/强证据，靠轨迹拟人化绕不过；
-设备枚举与行为统计属于概率证据，现有手段只能降低命中率，不能保证通过。厂商系统级
-API（如小米安全开放服务的模拟点击检测）不公开判定标准，个人也无法申请自测。
-
-
-依赖要点：Jetpack Compose（含 `constraintlayout-compose`）、Hilt 2.55（KSP）、kotlinx-serialization、DataStore Preferences、Navigation Compose、Shizuku API。
+**结论**：`tainted`、TEE、厂商安全 API 与混合输入来源属于确定性 / 强证据，靠轨迹拟人化绕不过；
+设备枚举（能力集、`phys`、同名）与行为统计属于概率证据，现有手段只能降低命中率，不能保证通过。
+`phys` 与能力集这两项误判风险很高——真实设备同样可能为空或不上报，单独拿它们判罚的证据并不硬。
 
 ### 1.1 设置页结构
 
@@ -254,27 +275,6 @@ API（如小米安全开放服务的模拟点击检测）不公开判定标准�
 
 鼠标相关开关属于设备级全局设置（不同鼠标各自调一次即可），改动立即生效并保存，不随预设切换。
 
-### 1.2 与上游 KeySync 的主要区别
-
-上游 KeySync 解决的是「键鼠事件 → 触屏注入」的运行时；本仓库是它的增强分支，重点补预设层、辅助功能和输入兼容性修复。注入方式与 Shizuku 依赖相同。
-
-| 能力 | 上游 KeySync | 本仓库 Enhanced |
-|---|---|---|
-| 多预设 | 单一布局 | 多套布局 / 绑定 / 宏，可切换、重命名、复制、删除 |
-| 预设导入导出 | 无 | 单预设 / 全部导出；导入生成独立副本，重复 id 自动重映射 |
-| 内置布局 | 无 | 22 个 JSON 预设（通用 / FPS / MOBA / MMORPG / 动作 / 竞速），加载前校验并诊断键位冲突 |
-| 按键辅助 | 无 | R ↔ 右键（1/2）、按 3 切近战（20–30ms 随机延迟）、Shift 取消静步、连按落点 |
-| 点击宏 | 无 | 顺序点位点击，每宏独立开关，标准间隔 / 自定义间隔，间隔随机波动（默认开，5–10ms）；调度在独立 HandlerThread，不占用主线程 |
-| 拟人化 | 无 | WASD / 其他按键抖动、强度、随机间隔；WASD 换向与推杆走贝塞尔弯道，落点半径随机外扩 + 小角度偏移 |
-| 设置页 | 平铺开关 | 3 个顶部页签（预设 / 模式 / 维护）；模式页每个功能行带齿轮进入详情配置，基础设置也收在齿轮里；业务设置全量暂存，保存时一次写回；切换预设前确认未保存修改 |
-| 玩法模式 | 无 | 简易 + 方案1（可「+」新增）；简易只保留基础映射，方案按勾选启用宏/辅助/快速近战/F 光标/滚轮/丢弃/拟人化；只做运行时门控，不覆盖单项开关 |
-| 层级预览 | 无 | 已移除，避免运行时出现额外悬浮指示 |
-| 光标落点 | 准心按钮位置 | 独立可拖动锚点，默认屏幕中心；左键 / 滚轮 / M / `` 唤出光标统一落在该点，拖回中心恢复默认 |
-| 编辑交互 | 双击按钮打开设置框 | 双击按钮打开设置，单击调整大小，删除收进设置框；同一按键不可重复绑定到两个按钮 |
-| 鼠标稳定性 | 相对位移 + 灵敏度 | 绝对坐标回退、单帧断点过滤（默认 240px，可调）、输入模式锁存、屏幕尺寸缓存、手绘轮廓活动区（跟随 ` 按钮）+ 小方形随机回中；越界溢出缓存后分片补发，快速甩枪不会少转一截 |
-| 应用内更新 | 无 | GitHub Release 检查 → 下载 → 系统安装器 |
-| 输入兼容性 | 原始实现 | 多指断指、触点几何补全、注入顺序、键码越界、WASD 掩码冲突等修复 |
-
 ---
 
 ## 2. 构建与验证
@@ -286,7 +286,7 @@ API（如小米安全开放服务的模拟点击检测）不公开判定标准�
 
 产物：`app/build/outputs/apk/debug/app-debug.apk`（约 31 MB）
 
-环境依赖：`local.properties` 中 `sdk.dir=C\:\\Users\\xyblu\\AppData\\Local\\Android\\Sdk`
+环境依赖：`local.properties` 中 `sdk.dir=C\:\\Users\\user\\AppData\\Local\\Android\\Sdk`
 
 关于验证的现实情况：
 
@@ -300,12 +300,12 @@ API（如小米安全开放服务的模拟点击检测）不公开判定标准�
 
 ## 3. 运行时架构
 
-分三层：
+分四层：
 
 1. **UI 层（Compose）** —— `MainScreen`（游戏列表 / 启动入口）、`SettingsScreen`（设置）、`AboutScreen`；悬浮层在 `ui/overlay/*`。
 2. **状态层** —— `FloatingWindowStateManager`（Hilt 单例）持有全部 StateFlow：Profile、按键项、编辑态、按键显隐、拟人化、透明度等，并负责持久化与**旧数据迁移**。
 3. **注入层** —— `EventHandler`（核心状态机）→ `EventManagerImpl` / `EventInjectorImpl` → 经 Shizuku 注入触摸事件。
-4. **真实感层** —— `domain/injection/`：`TouchClock`（时间戳反推采集延迟）、`ContactDrift`（触点几何漂移）、`LandingAnchor`（落点锚定）、`IntervalSampler`（间隔分布）、`TouchDeviceResolver`（真实触摸屏 deviceId）。纯 Kotlin、无 Android 依赖之外的副作用，全部有单测约束分布形状。
+4. **真实感层** —— `domain/injection/`：`TouchClock`（时间戳反推采集延迟）、`ContactDrift`（触点几何漂移）、`LandingAnchor`（落点锚定）、`IntervalSampler`（间隔分布）、`TouchDeviceResolver`（真实触摸屏 deviceId）、`InjectionPacer`（注入节奏整形）。纯 Kotlin，除系统时钟外无副作用，分布形状全部有单测约束。
 
 关键文件职责：
 
@@ -315,13 +315,14 @@ API（如小米安全开放服务的模拟点击检测）不公开判定标准�
 | `service/FloatingWindowStateManager.kt` | 全局状态中心（946 行）：Profile / 按键 / 编辑态 / 拟人化 / 迁移 / 持久化 |
 | `domain/EventHandler.kt` | 键鼠事件 → 触摸事件的核心状态机（856 行）：WASD 摇杆、开火、倍镜、滚轮、拟人化 |
 | `domain/EventManagerImpl.kt` | 触点集合 → `MotionEvent`：downTime 语义、历史采样、deviceId、触点几何、action 兜底 |
-| `domain/injection/TouchRealism.kt` | `TouchClock` / `ContactDrift` / `LandingAnchor` / `IntervalSampler`，见 §8.1 |
+| `domain/injection/TouchRealism.kt` | `TouchClock` / `ContactDrift` / `LandingAnchor` / `IntervalSampler`，见 §7.1 |
+| `domain/injection/InjectionPacer.kt` | 注入节奏整形：最小发送间隔、同触点抬手冷却 |
 | `domain/injection/TouchDeviceResolver.kt` | 真实触摸屏 deviceId 解析（纯函数选择规则，可单测） |
 | `domain/MouseButtonTracker.kt` | 鼠标按钮位去重：把 `MotionEvent` 按钮与鼠标来源的 Back/Forward 键盘事件归一成一次边沿 |
 | `domain/MouseInputs.kt` | 侧键 / 滚轮四向的私有键码、鼠标键码映射、滚轮小数累计 |
 | `domain/EventInjectorImpl.kt` | 注入串行队列 + 高频 MOVE 合并（鼠标 125–1000Hz） |
 | `domain/PendingMoves.kt` | 单触点位移累加批次，合并时保留总位移 |
-| `domain/JoystickMotion.kt` | WASD 虚拟摇杆的「重锚点」逻辑（见 6.1，改动风险最高的小文件） |
+| `domain/JoystickMotion.kt` | WASD 虚拟摇杆的「重锚点」逻辑（见 §6.1.1，改动风险最高的小文件） |
 | `domain/MultiModeTouchHandlerImpl.kt` | 点击 / 按住 / 滑动等手势模式 |
 | `data/mapping/MappingPresetRepository.kt` | 读取 `data/mapping/*.json` 预设 |
 | `data/local/DataStoreManager.kt` | DataStore 读写（单一配置仓） |
@@ -384,35 +385,54 @@ KEY_F13 ... KEY_F24                → 额外键被当成键盘键（可绑定�
 完全没有输出                        → 固件级功能，无解
 ```
 
-真机验收流程见 §16。
+真机验收流程见 §13。
 
-### 3.3 应用内更新（自动检查 + 一键安装）
+### 3.3 应用内更新
 
-更新源就是本仓库：`github.com/xyblue135/key-sync-enhanced`。
+更新源就是本仓库：`github.com/xyblue135/key-sync-enhanced`。整个流程只有一条链路：
 
-- **启动时自动检查一次**：`MainActivity` 的 `LaunchedEffect(Unit)` 调用 `viewModel.checkForUpdates()`；只有发现新版本才弹窗，已是最新或网络失败都静默，不打扰。
-- **弹窗内容**：新版本号 + Release 说明（截断 700 字），按钮「下载并安装」/「稍后」。「稍后」只隐藏本次弹窗，不会自动再弹。
-- **手动检查**：关于页「检查更新」按钮，状态机为 `Idle → Checking → Available / UpToDate / Failed`，下载中为 `Downloading(progress)`。
-- `data/external/GitHubReleaseClient.kt` 读取 `releases/latest`，解析 `tag_name`、`html_url`、`body` 与第一个 `.apk` 资源的 `browser_download_url`；只有标签没有 Release 时回退到 `tags` 第一项（此时没有 APK 直链，按钮退回「前往下载」）。
-- `util/VersionComparator.kt` 只比较版本号核心（开头的点分数字），`v1.70-android16` 与 `1.70` 视为同一版本。**版本号必须保持数值递增**：`1.7` 会被判定为低于 `1.63`，所以「1.7」要写成 `1.70`。
-- **下载与安装**：`data/remote/ApkInstaller.kt` 用系统 `DownloadManager` 下载（自动跟随后 302 跳转，通知栏有进度），保存到 `externalFilesDir/Download/updates/`；完成后通过 `FileProvider`（authority `${applicationId}.updates`，路径见 `res/xml/file_paths.xml`）拉起系统安装器。
-- **安装权限**：需要 `REQUEST_INSTALL_PACKAGES`；未授权时跳转本应用的「安装未知来源应用」页面，并提示用户允许后重试。
-- 需要 `INTERNET` 权限（查询与下载）；除启动检查与手动点击外，没有后台轮询。
+```mermaid
+flowchart TD
+    S([启动时 LaunchedEffect<br/>或关于页「检查更新」]) --> R["GET releases/latest<br/>GitHubReleaseClient"]
+    R --> T{"有 Release?"}
+    T -->|只有 tag| T1["回退 tags 第一项<br/>无 APK 直链 → 按钮变「前往下载」"]
+    T -->|有| C{"VersionComparator<br/>只比开头点分数字"}
+    C -->|不高于当前| U["UpToDate<br/>启动检查时静默"]
+    C -->|更高| AV["Available 弹窗<br/>版本号 + 说明截断 700 字"]
+    C -->|网络失败| F["Failed<br/>启动检查时静默"]
+    AV --> D["DownloadManager 下载<br/>externalFilesDir/Download/updates"]
+    D --> P{"已授权<br/>REQUEST_INSTALL_PACKAGES?"}
+    P -->|否| G["跳转「安装未知来源应用」页面"]
+    P -->|是| I["FileProvider 拉起系统安装器<br/>authority = applicationId + .updates"]
+```
+
+- 版本号必须保持数值递增：`1.7` 会被判定低于 `1.63`，要写成 `1.70`。
+- 只有启动检查与手动点击两处入口，没有后台轮询。
 
 ### 3.4 预设导入导出
 
-预设（键鼠布局 + 键位绑定 + 宏）支持两种方式带走：
+文件与剪贴板共用同一套 JSON 与校验，导入一律生成独立副本：
 
-| 方式 | 入口 | 说明 |
-|---|---|---|
-| 文件 | 预设卡片「导出到文件」/ 单预设导出对话框「保存为文件」/ 「从文件导入」/ 对话框「从文件选择」 | 走系统文件选择器（SAF），无需存储权限；跨设备拷贝 `.json` 即可 |
-| 剪贴板 | 「复制全部预设」/ 导出对话框「复制」/ 导入对话框「粘贴」 | 适合快速分享单套预设 |
+```mermaid
+flowchart LR
+    subgraph EXP[导出]
+        X1["单预设 → Profile JSON"] --> X3["SAF 保存文件<br/>或复制到剪贴板"]
+        X2["全部预设 → ProfileBundle v1"] --> X3
+    end
 
-- 文件格式与剪贴板完全一致：单预设为 `Profile` JSON，全部预设为 `ProfileBundle { version: 1, profiles: [...] }`。
-- 两种入口共用同一套校验：版本号、宏点位、重复触发键、预设 ID 去重、同名自动加「副本 N」。
-- 导入一律作为**独立副本**加入，不覆盖现有预设；快捷键冲突时保留切入键但停用。
-- 按键位置按「悬浮窗可用区域」的比例保存，不是按手机分辨率；换设备或可用区域比例不同时可能错位。导入前会弹出提示，导入后请进编辑态核对位置。
-- 入口：设置页「预设」分组里的「导入 / 从文件导入 / 复制全部预设 / 导出到文件」。
+    subgraph IMP[导入]
+        Y1["SAF 选择 .json<br/>或粘贴剪贴板文本"] --> Y2["解析 + 校验<br/>版本号 / 宏点位 / 重复触发键"]
+        Y2 --> Y3["预设 ID 去重<br/>同名自动加「副本 N」"]
+        Y3 --> Y4["作为独立副本写入<br/>不覆盖现有预设"]
+        Y4 --> Y5["快捷键冲突<br/>保留切入键但停用"]
+        Y5 --> Y6["坐标按悬浮窗可用区域比例保存<br/>换设备可能错位"]
+        Y6 --> Y7["导入后进编辑态核对位置"]
+    end
+```
+
+- 文件格式：单预设为 `Profile` JSON，全部预设为 `ProfileBundle { version: 1, profiles: [...] }`。
+- 入口：预设卡片「导出到文件」/「从文件导入」、对话框里的「复制 / 粘贴」、以及「复制全部预设」。
+- 走系统文件选择器（SAF），不需要存储权限；跨设备拷贝 `.json` 即可。
 
 ### 3.5 拟人化（模拟人手）
 
@@ -428,7 +448,7 @@ KEY_F13 ... KEY_F24                → 额外键被当成键盘键（可绑定�
 | 斜跑疾跑 | 斜跑不再叠加前向+横向距离（否则 W+D 会到 2.1 倍、超出摇杆边缘），而是和正方向落在同一圈上；斜跑的前向分量约为半径的 0.707 倍 |
 | WASD 反向切换（5.5.9） | A↔D / W↔S 这类 180° 切换**随机选三种走法**：**LIFT** 抬指重按（30%，松开触点 18–40ms 后在新方向的随出发点按下，轨迹断开）、**CROSS** 穿心浅弧（25%，深度 3%–22% 弦长随机）、**NEAR_LINE** 几乎直线（45%，深度 1%–5% 弦长）。**已移除「贴外圈绕行」**：从 A 沿半径 R 绕半圈到 D 在轨迹上就是半个大圆，反复几次叠成完整圆环——真人不会以恒定半径绕半圈 |
 | WASD 换向过渡 | 统一用二次贝塞尔曲线，首尾点精确落在目标落点；弯道方向、内切幅度与时长每次随机，默认 60ms（可调 40–200ms），补 6–18 个中间点。关闭后换向回到 8 向瞬移 |
-| WASD 持键 | 开关打开时在「WASD 随机间隔」区间内均匀采样（默认 200–300ms），关闭时回落到通用间隔 ±20% 随机；只发 MOVE（`JoystickMotion.jitter()`），**绝不 reanchor**（见 6.1）。幅度随按下时长**指数衰减**（τ=1.2s，4.2s 归零），换向/重新按下时重置，见 §8.1.4 |
+| WASD 持键 | 开关打开时在「WASD 随机间隔」区间内均匀采样（默认 200–300ms），关闭时回落到通用间隔 ±20% 随机；只发 MOVE（`JoystickMotion.jitter()`），**绝不 reanchor**（见 §6.1.1）。幅度随按下时长**指数衰减**（τ=1.2s，4.2s 归零），换向/重新按下时重置 |
 | WASD 松手 | **所有松手都直接抬指，不画回中轨迹**（5.5.19 起）：疾跑时触点在外圈，旧实现会先花 4–7 步收向中心再 UP，松手后角色还会多走 60–240ms，连续点按时就是「松手了还在滑」。疾跑收尾的唯一差异是：抬指后可选**轻点一下**（`WASDGroup.releaseTap`，默认开），在 `releaseTapDelayMinMs`–`releaseTapDelayMaxMs`（默认 20–40ms）内随机等一小段，于「回中与出发点范围」圆内随机位置轻点一次、**不带任何方向**——用于解除游戏残留的奔跑状态。「先松 Shift 再松方向」同样走这套（1200ms 记忆窗口）；只松 Shift、方向键还按着则平滑降回普通半径，不抬指 |
 | WASD 起按 | 按下时的**出发点**也在同一个圆内均匀取点（限制在目标方向的半平面内，避免第一段位移方向相反）。旧实现固定落在目标方向 55%–75% 半径处，回放里是一束从中心放射的直线 |
 | WASD 齿轮配置（5.5.9） | 点 WASD 组的设置齿轮可配：**方向随机偏移**（0–20°，默认 4°）、**起按点反向偏移**（0–100% 摇杆半径，默认 30%，按 A 时起点偏 D 侧）、**摇杆范围倍数**（0.3–2.0）、**回中与出发点范围**（0–150% 摇杆半径）、Shift 疾跑距离。存在 `DraggableItem.WASDGroup.angleJitterDeg / startBiasPercent / rangeScale / centerJitterPercent`，随预设保存 |
@@ -446,7 +466,7 @@ KEY_F13 ... KEY_F24                → 额外键被当成键盘键（可绑定�
 | 触点参数 | 按压期间**持续随机游走**（`ContactDrift`）：压力 `0.55–1.00` 且与 `size` 相关（`size = 0.62 + 压力×0.36 ± 0.015`），`touchMajor` 在 12–48px 内漂移、`touchMinor = major × 0.86–0.96`。旧实现只在 DOWN 采样一次、整段手势恒定 |
 | 关闭行为 | 两路拟人化都关闭时恢复固定压力/面积；强度最低 1（几乎零偏移），不启动位置循环 |
 
-拟人化是全局设置，对所有预设统一生效。4.0 起它不只改轨迹与触点参数：事件的 `deviceId`（真实触摸屏）、`eventTime`（反推采集延迟）、历史采样点数也一并真实化，见 §8.1 与 §14。
+拟人化是全局设置，对所有预设统一生效。4.0 起它不只改轨迹与触点参数：事件的 `deviceId`（真实触摸屏）、`eventTime`（反推采集延迟）、历史采样点数也一并真实化，见 §7.1 与 §12。
 
 ### 3.6 快捷换位（1/2 / X）与横竖屏投影
 
@@ -494,10 +514,11 @@ KEY_F13 ... KEY_F24                → 额外键被当成键盘键（可绑定�
 
 - 射击模式下按 `F` 后开始计时，**默认 1000ms 内第一次按鼠标左键**会先切出光标，再把这一下左键按光标模式落在光标位置（适合开箱子/拾取）；间隔可在设置里调（100–3000ms）。
 - 只用时间戳判断，不注册监听、不起定时器；窗口内**只触发一次**，触发后立即失效，狂按 F 不会叠加。
-- 物理 `Tab` / `ESC`（回射击模式）、切换射击模式的按键、`M` 开关地图都会立刻清空这个窗口；光标模式、编辑态、暂停映射下不生效。
+- 物理 `Tab` / `ESC`（回射击模式）、切换射击模式的按键、`M` 开关地图都会立刻清空这个窗口；光标模式、编辑态下不生效。
 - 开关位置：设置页 →「模式」→「F 交互唤出光标」齿轮。
 
 **F 光标滚轮操控**（全局开关 `f_scroll_control_enabled`，默认开启）：
+
 - F 后左键唤出光标时同时接管滚轮：**全屏任意位置**都直接在光标当前位置上/下滑，不再区分左右半屏，也不需要放置锚点。
 - 每格滚轮在光标处注入一次短滑（5 小步，每小步默认 7ms），每格结束只松开这一格的触点，光标位置不回退，下一格仍从光标当前点开始；连续滚轮逐格串行执行，不会变成多指缩放。
 - 每格滑动距离可调（`f_scroll_swipe_px`，40–400px，默认 120）；每小步延迟可调（`f_scroll_step_delay_ms`，2–40ms，默认 7）；方向反转（`f_scroll_invert`，默认关闭，关闭时滚轮向下 = 手指向下滑）。
@@ -555,7 +576,7 @@ KEY_F13 ... KEY_F24                → 额外键被当成键盘键（可绑定�
 - 宏**跑完后也不补换位**（旧实现会在最后一步是 1/2 时补一次，等于每次快速切枪都把按钮位置翻过去，打完还得手动按 X 才回到初始布局）。宏的收尾只做一件事：最后一步是 `T` 点击槽位 1/2 时，等 150ms（切枪动画/冷却）后再补点一次同一槽位——那一下经常被游戏吞掉，玩家看到的就是「快速切枪后没回到主武器」；同槽位重复点击是幂等的。
 - 预检要求每一步的目标按钮已经铺开（`touchCenter` 非空），否则整段宏不启动；中途某一步找不到目标会把这一跑标记为不完整，跳过收尾，避免「游戏没动、布局却变了」。
 - `D` 按下的触点会跨步骤保持，`U` 释放同一个触点；宏异常或中途退出时会把仍按着的触点全部松开。
-- 宏运行期间重复按任意宏触发键会被忽略；暂停映射或进入编辑态会立即中止。
+- 宏运行期间重复按任意宏触发键会被忽略；进入编辑态会立即中止。
 
 **快速近战**（`Profile.quickMeleeMacro`，默认关闭，按住循环）：
 
@@ -563,13 +584,33 @@ KEY_F13 ... KEY_F24                → 额外键被当成键盘键（可绑定�
 - **按住触发键会一直循环**，松开立即停止；键盘长按产生的重复 DOWN 被直接吞掉，不会重复启动循环。
 - 整个循环只有一条协程和一个状态位，没有额外监听或定时器，不会因为长按/狂按造成卡顿。
 - 默认快速近战键为右侧小键盘 `num0`（`KEYCODE_NUMPAD_0`，设置页显示为 `NUM0`）；触发键与近战键都能在设置页修改，`1` 固定为主键盘数字行。
-- 布局里必须同时有「快速近战键」和 `1` 号键对应的按钮，缺一个就不启动；编辑态、暂停映射时立即中止。
+- 布局里必须同时有「快速近战键」和 `1` 号键对应的按钮，缺一个就不启动；进入编辑态时立即中止。
 - 60 秒兜底：万一鼠标固件不发 UP 事件，循环也会自动停止，避免无限点击。
 
-**连按落点**（`Profile.extraTapPoints`，每个按键最多 3 个）：
+**连按落点 / 松开后批量落点**（`Profile.extraTapPoints`，每个按键最多 6 个）：
 
-- 同一按键在 250ms 内连续按下时，第 2/3/4 次按下会让本体照常触发，**同时额外点击一个落点**；单按、慢按完全不变。
-- 入口在按钮的双击设置框：「连按落点 n/3」→「添加连按落点」/「清空落点」。
+当前有两套触发方式，共用同一份落点列表：
+
+```mermaid
+flowchart TD
+    K[按下按键] --> E{该键配了落点?}
+    E -->|否| P[走普通映射]
+    E -->|是| M{松开后批量落点<br/>esc_after_tap_enabled}
+    M -->|开| H[按下只挂起落点<br/>本体照常映射]
+    H --> U[松开] --> D[等待 delay<br/>默认 100ms]
+    D --> S[依次点击全部落点<br/>间隔默认 50ms]
+    S --> R{是 ESC / Tab?}
+    R -->|是| A[脚本结束后再回瞄准]
+    R -->|否| Z[结束]
+    M -->|关| C{250ms 内第几次按下}
+    C -->|第 1 次| P
+    C -->|第 2 / 3 / 4 次| T[额外点击第 1 / 2 / 3 个落点]
+    T --> P
+```
+
+- **连按模式（默认）**：同一按键在 250ms 内连续按下时，第 2/3/4 次按下会让本体照常触发，**同时额外点击一个落点**；单按、慢按完全不变。
+- **批量模式（全局开关，默认关）**：任何配了落点的键，按下时只把落点挂起，松开后等待 `esc_after_tap_delay_ms`（默认 100ms，0–1000）再依次点击全部落点，间隔 `esc_after_tap_interval_ms`（默认 50ms，0–500）；ESC / Tab 跑完后再接回瞄准。避免落点与本体触点重叠。
+- 入口在按钮的双击设置框：「连按落点 n/6」→「添加连按落点」/「清空落点」。
 - 添加后进入编辑布局，落点显示为带「键名·序号」的小圆圈，直接拖动定位；松手写回预设。
 - 触点使用独立 pointer id，和宏、摇杆、普通按键互不干扰；点击按住时长沿用现有拟人化采样。
 
@@ -598,28 +639,28 @@ KEY_F13 ... KEY_F24                → 额外键被当成键盘键（可绑定�
 
 **双击编辑 / 删除**：编辑态下按钮周围不再显示齿轮和删除图标，避免小按钮旁边挂着大图标、也避免误触删掉映射。**双击**按钮才打开对应的设置框（绑定按键 / 点击模式 / 尺寸 / 滚轮半径 / 删除）；删除只在设置框底部提供。WASD 摇杆双击打开疾跑距离设置，删除同样在框内。
 
-**单按钮尺寸**：每个按钮（通用按钮 / 固定键 / 可取消键）新增 `customSizeDp`，在双击打开的设置框里用滑块单独调节（28–110 dp），与全局 `buttonScale` 叠乘。位置坐标不受影响，触点中心由测量结果自动跟随，改大改小都不会让点击跑偏。
+**单按钮尺寸**：每个按钮（通用按钮 / 固定键 / 可取消键）新增 `customSizeDp`，在双击打开的设置框里用滑块单独调节（10–550 dp），与全局 `buttonScale` 叠乘。位置坐标不受影响，触点中心由测量结果自动跟随，改大改小都不会让点击跑偏。
 
 **横竖屏**：`projectLayout()` 检测基准与当前视口朝向是否一致。交叉时整体旋转 90°（横→竖顺时针、竖→横逆时针，两者互为逆运算），而不是把 X/Y 各自拉伸——后者会把横屏布局直接"搬"到竖屏，左右两侧按钮全部错位。同朝向的不同分辨率仍按轴独立缩放。
 
 **分辨率数字差异**：预设记录的 `layoutScreenWidth/Height` 是**悬浮层可用区域**（扣掉状态栏/导航栏，例如 1200×2466），设备信息显示的是整块屏幕（1200×2608）。两者相差的就是系统栏高度，不是 bug。
 
-**通知栏控制面**：屏幕上不再有常驻工具条，所有入口都在前台服务通知里。通知只保留 4 个 action：
+### 3.7 通知栏控制面
+
+屏幕上不再有常驻工具条，所有入口都在前台服务通知里。常驻通知固定 **4 个 action**：
 
 | 位置 | Action | 行为 |
 |---|---|---|
-| 1 | 关闭 | 停止前台服务并移除悬浮窗，等价于设置页「恢复默认」上方的同名按钮；下次从应用重新启动 |
-| 2 | 隐藏 / 显示 | 只控制悬浮窗按键的渲染 |
+| 1 | 隐藏 / 显示 | 只控制悬浮窗按键的渲染 |
+| 2 | 编辑 / 退出 | 进入 / 退出编辑态；添加按键与提示条显隐都在编辑工具条里 |
 | 3 | 录制 / 停止 | 录制全量触点与按键轨迹，停止后存入回放库 |
-| 4 | 编辑 / 退出 | 进入 / 退出编辑态；添加按键与提示条显隐都在编辑工具条里 |
+| 4 | 退出程序 | 停止前台服务并移除悬浮窗，等价于设置页「恢复默认」上方的同名按钮；下次从应用重新启动 |
 
-**暂停映射已下线**：暂停后没有可靠的恢复入口（实践里经常忘了恢复，表现为“按键失灵”），因此第一个 action 改为直接「关闭悬浮窗」。HyperOS 上 action 一多就会把按钮压成「关…」甚至空白，所以常驻通知固定 **4 个 action、每个标签最多 2 个字**（关闭 / 隐藏 / 录制·停止 / 编辑）；回放库入口只保留在主界面播放图标和「轨迹已保存」通知里。
+**HyperOS 注意**：常驻通知最多放 4 个 action，再多会被系统挤压，导致标签显示不全、文字看不清；按钮文字统一控制在 2 个字（隐藏 / 编辑 / 录制 / 退出）。回放库入口只保留在主界面播放图标和「轨迹已保存」通知里。
 
----
+### 3.8 轨迹录制与回放
 
-### 3.7 轨迹录制与回放
-
-通知栏第三个按钮就是「录制」。点一下开始，再点「停止并保存」，轨迹会写进回放库；不再合成 MP4。
+通知栏第三个按钮就是「录制」。点一下开始，再点「停止并保存」，轨迹会写进回放库。
 
 - **记录内容**：所有实际注入的触点轨迹（普通按键、WASD 摇杆、准心、轮盘、点击宏、连按落点、F 滑动、光标拖拽），以及所有物理按键 / 鼠标按键的按下与抬起。
 - **回放库**：主界面右上角播放图标、通知栏「回放库」或保存通知都能进入。列表显示时间、时长、触点/按键数量与预设名，支持删除；开始前可选 0/3/5/10 秒倒计时，方便切回游戏。
@@ -650,6 +691,8 @@ DataStore 文件名为 `app_configurations`，键定义集中在 `DataStoreManag
 | `humanization_interval_ms` | Int | 其他按键的随机偏移间隔 ms，默认 1000（全局） |
 | `wasd_jitter_random_enabled` | Boolean | WASD 是否使用自定义随机间隔区间，默认开启 |
 | `wasd_jitter_min_ms` / `wasd_jitter_max_ms` | Int | WASD 随机间隔区间，默认 200 / 300 |
+| `esc_after_tap_enabled` | Boolean | 松开后批量点击落点，默认关（全局） |
+| `esc_after_tap_delay_ms` / `esc_after_tap_interval_ms` | Int | 批量落点首次延迟 / 间隔，默认 100 / 50 |
 | `mouse_area_offset_x` / `mouse_area_offset_y` / `mouse_area_half` | Float | 鼠标活动范围中心相对 ` 按钮的偏移与半边长（屏幕 px，全局） |
 | `landing_area_offset_x` / `landing_area_offset_y` / `landing_area_half` | Float | 回中随机落点范围中心相对 ` 按钮的偏移与半边长（屏幕 px，全局） |
 | `f_scroll_up_key_code` / `f_scroll_down_key_code` | Int | F 滚轮上/下滑触发键，默认鼠标滚轮上/下 |
@@ -657,7 +700,7 @@ DataStore 文件名为 `app_configurations`，键定义集中在 `DataStoreManag
 
 模型（`model/`）：
 
-- `Profile`：`id` / `name` / `items` / `appConfig` / `quickSwapLatched` / `macros` / `layoutScreenWidth` / `layoutScreenHeight`。
+- `Profile`：`id` / `name` / `items` / `appConfig` / `quickSwapLatched` / `macros` / `extraTapPoints` / `layoutScreenWidth` / `layoutScreenHeight`。
   后两个字段是**布局保存时的屏幕分辨率基准**，`0` 表示未记录；横竖屏由宽高关系隐含决定。
 - `DraggableItem`：拖拽按键，运行时及 Profile 保存的是**基准视口内的像素坐标**；含 `DraggableItem.FixedKey`，以及 `DraggableItemType` 的 `WASD_KEY` / `KEY` / `SHOOTING_MODE` / `WALK_TOGGLE` 等。
 - `AppConfig`：`buttonScale`、`pointerSensitivity`、`deleteDataOnRemove`、`cancellableTouchMode`、`normalBtnTouchMode` 等。
@@ -673,24 +716,53 @@ DataStore 文件名为 `app_configurations`，键定义集中在 `DataStoreManag
 3. 加载及旋转时统一通过 `projectLayout()` 投影。同朝向按扣除按键尺寸后的可移动范围分别换算 X/Y；**横竖屏交叉时必须整体旋转 90°**（横→竖顺时针、竖→横逆时针），禁止把两轴各自拉伸。运行期布局使用自己的 `layoutViewport`，不能把旧坐标直接标为新基准。WASD 的 center/w/a/s/d 由 Compose 重新测量，不参与投影。
 4. **游戏界面优先横屏**。若确实需要竖屏使用，依赖 `projectLayout()` 的整体旋转，不要手工把横屏坐标改成竖屏坐标。
 5. **快捷换位（`quickSwapEnabled`）只修改按钮的物理布局位置**，不改键位绑定与名称；A/B 按当前绑定实时解析（R 与 `KEYCODE_RMC`），位置恢复用 `anchorPosition`。换位对象与键位均写死，UI 不再提供自定义入口；旧 `swapPairs` 字段读入时直接忽略。<br>交换后刷新坐标只能调用 `EventHandler.repositionItems()`，**禁止调用 `updateKeyMapping()`**——后者会 `eventInjector.clear()` 释放全部触点，按一次换位键就会把正在按着的 W / 开火松开。
-6. **拟人化的位置/轨迹层必须零延迟**：调整触点位置、轨迹、触点参数时**禁止**在事件生成路径上加等待、渐进、缓冲逻辑。抖动循环的间隔由 `humanization_interval_ms`（WASD 另用 `wasd_jitter_*` 区间）决定，它不阻塞按键响应路径。<br>**4.1 起的唯一例外是注入节奏整形**（`domain/injection/InjectionPacer.kt`）：相邻事件至少间隔 `MIN_EVENT_GAP_MS`（4ms，对应 250Hz 面板上报周期），同触点抬手后 18–48ms 才允许再次按下。它发生在注入队列的串行协程里、在事件内容已经构建完之后，因此不影响轨迹计算，也不阻塞键鼠回调；代价是极端连发场景（开火溢出补发的 6 条 MOVE）会被摊开到约 24ms。这条是时序真实性的必要成本，把 `MIN_EVENT_GAP_MS` 改成 0 即可完全关闭，但事件簇会立刻重新暴露。
+6. **拟人化的位置/轨迹层必须零延迟**：调整触点位置、轨迹、触点参数时**禁止**在事件生成路径上加等待、渐进、缓冲逻辑。抖动循环的间隔由 `humanization_interval_ms`（WASD 另用 `wasd_jitter_*` 区间）决定，它不阻塞按键响应路径。<br>**唯一例外是注入节奏整形**（`domain/injection/InjectionPacer.kt`，5.5.14 起按触点独立）：相邻事件至少间隔 `MIN_EVENT_GAP_MS`（4ms，对应 250Hz 面板上报周期），同触点抬手后 18–48ms 才允许再次按下。它发生在注入队列的串行协程里、在事件内容已经构建完之后，因此不影响轨迹计算，也不阻塞键鼠回调；代价是极端连发场景（开火溢出补发的 6 条 MOVE）会被摊开到约 24ms。这条是时序真实性的必要成本，把 `MIN_EVENT_GAP_MS` 改成 0 即可完全关闭，但事件簇会立刻重新暴露。
 7. 拟人化需**独立开关 + 强度滑杆（1–100）+ 偏移间隔滑杆（默认 1000ms）**，且**全局生效**（对所有预设统一），不要做成按预设存储。WASD 另有独立的「方向晃动」滑杆（1–100）；角度/半径扰动必须随参数缩放，半径不得低于 99%。
-8. 键位交换热键必须保留；「预设切换热键」已被要求删除，不要加回来。
+8. **uinput 模式下绝对不允许回退任何一个操作注入方式。** 内核注入已请求但设备不可用时，只能丢弃事件并提示，禁止静默或自动改走 `injectInputEvent`——同一局里出现两种注入来源会被直接判定；回退开关只能由用户在设置页手动打开。
 9. **全局功能配置放 `DataStoreManager`**（全局键），不要塞进 `Profile`。
 10. `projectLayout()` 的位置投影与按键尺寸是两回事：位置按每轴可用范围换算，尺寸由 Compose 实测，禁止反复缩放缓存尺寸导致按钮越变越小。以 `LayoutProjectionTest` 的往返、旋转和边界用例为准。
 
 ---
 
-## 6. 踩过的坑（回归风险清单）
+## 6. 疑难杂症
 
-### 6.1 Shift 跑步时「向后顿一下」——改动风险最高的地方
+分两类：已经定位并修掉的（改代码时别把红线改回去），和明确还没解决的（不要在文档里假装已解决）。
+
+### 6.1 已修复
+
+#### 6.1.1 Shift 跑步时「向后顿一下」——改动风险最高的地方
 
 - 现象：纯 WASD 正常，叠加 Shift 疾跑就卡顿，像向后顿一下。
 - 根因：`JoystickMotion.update()` 的重锚判定写成 `(lastMask or mask) and sprintBit != 0`（**用的是「或」**），导致疾跑期间**每一次** `update()` 都被判定为疾跑切换 → `release()` + 重新 `start()`（从中性位重新起拖），游戏就把这一串读成「松手后重新推杆」。以前 `update()` 只在物理按键事件时被调用，次数少所以看不出来；拟人化每 140ms 的抖动循环把它放大了。
 - 修复：新增 `JoystickMotion.jitter()` —— **只发 MOVE，绝不 reanchor**；抖动循环改调它。同时修了两个隐患：`wasdMap` 没有对应项时停掉抖动循环；`updateKeyMapping()` / `clear()` 重置映射时调用 `stopWasdJitter()`。
 - **红线：`jitter()` 与 `update()` 的职责必须保持分离。任何让抖动路径触发 reanchor 的改动都会复现这个 bug。**
 
-### 6.2 通知栏相关（最近一次改动引入，尚未真机验证）
+#### 6.1.2 独立按键之间「连出一条长线」
+
+- 现象：快速交替按两个相距很远的按钮，轨迹回放里两者之间会出现一条直线。
+- **根因一（5.4.6 修）**：`MotionEvent.ACTION_UP` / `ACTION_POINTER_UP` 的触点列表里**仍然包含正在抬起的那个触点**。照抄 `pointerCount` 发给守护进程，它就会以为那根手指还在按着，下一次在别处按下就被读成「同一根手指移动过去」。
+  → `ShizukuSystemServerAPi.toDaemonFrame()` 按 action 过滤：`UP/CANCEL` 发空帧，`POINTER_UP` 去掉 `actionIndex`。
+- **根因二（5.5.2 修）**：`pointerId` 被**立刻复用**。`PointerSlots.acquire()` 取最小空闲槽位，按 C 抬起后槽位立刻空出来，紧接着按 H 又拿到同一个号；而这两帧之间守护进程还没看到释放帧（上层把「抬 C」和「按 H」合进同一帧），于是它认为这根手指从 C 移到了 H。
+  → `PointerSlots` 改 **LRU**（优先发未用过的槽位，刚释放的排到队尾）+ `keytap.c` 改成**先抬起、再新增** + `MAX_SLOTS` 10→16。
+- **根因三（5.5.2 顺带修）**：`EventManagerImpl.removePointer()` 只前移了 `props/coords`，没有前移 `prevX/prevY`——它们存的是「上一帧第 i 个 slot 的坐标」，给 MOVE 补历史采样点时用来插值；错位后历史点会从**另一个触点**的位置插值过来，回退注入路径下同样画线。
+- **红线：`pointerId` 绝不能在相邻两次按下之间复用。** 守护进程只认 id，不认别的。
+
+#### 6.1.3 重启或更新后按钮整体下移
+
+两个不同根因，修法也分开：
+
+- **重启后右上角被往下挤（1.81 修）**
+  - 根因链条：服务启动时悬浮窗尚未布局，`overlayViewport == null`，`applyActiveProfile()` 退回 `currentScreenSize()`（整屏，含系统栏）；`LayoutProjection.position()` 把 `y<0` 压成 0；首帧 `onOverlayFrame()` 又立即 `persistActiveProfile()`，把压平的坐标和整屏基准写回预设。
+  - 修复三处：`projectLayout` 在 `from ≈ to` 且未旋转时**原样返回**；`onOverlayFrame` **不再自动写盘**；`persistActiveProfile` 只在首次投影完成后写 `items`。
+  - 回归用例：`LayoutProjectionTest.sameSizeProjectionKeepsEdgeButtonsExactlyInPlace`。
+  - **红线：不要在 `from == to` 的路径上恢复归一化夹取，也不要在帧变化回调里写盘。**
+- **更新后第一次启动整体下移（1.97 修）**
+  - 根因：更新后第一次启动，悬浮窗常在状态栏仍显示 / 安装器界面之上创建，`getLocationOnScreen` 得到的 origin 被 inset 下移了一个状态栏高度；`overlayOrigin` 不写回预设，所以重启就好。
+  - 修复：Android 11+ 给悬浮窗参数显式设置 `fitInsetsTypes = 0`、`fitInsetsSides = 0`，窗口固定从屏幕左上角全屏开始（`FloatingBubbleService.init()`）。
+  - 排查：看 `KeySyncLayout` 日志里的 `origin`，非 `(0,0)` 即命中此问题。
+  - **红线：不要靠「把坐标往上减一个状态栏高度」来修**，这会在正常启动时反向偏移；问题在窗口原点，不在预设坐标。
+
+#### 6.1.4 通知栏与前台服务
 
 - **Android 12+ notification trampoline 限制**：`contentIntent` 必须用 `PendingIntent.getActivity`，不能先跳 Service/Receiver 再 `startActivity`，否则点击没有反应。
 - action 用 `PendingIntent.getService`（startService 语义）而非 `getForegroundService`，避免引入「5 秒内必须 `startForeground`」的 `ForegroundServiceDidNotStartInTimeException` 义务。
@@ -700,26 +772,24 @@ DataStore 文件名为 `app_configurations`，键定义集中在 `DataStoreManag
 - `R.drawable.logo_raw` **不能删**，`AboutScreen` 仍在引用。
 - Android 13+ 通知栏是唯一控制面，启动悬浮窗前需 `POST_NOTIFICATIONS`；`MainActivity` 里用 `rememberLauncherForActivityResult(RequestPermission())` 的 `pendingLaunch` 模式实现「先授权，再启动」。
 
-### 6.3 状态持久化的历史缺口
+#### 6.1.5 输入焦点必须在悬浮窗手里（键鼠失效类问题的根因）
+
+- **现象**：触摸一下屏幕后键鼠全失效；或者用键盘时手机的 `Ctrl+C/V` 没反应。
+- **根因**：`TYPE_APPLICATION_OVERLAY` 窗口持有输入焦点时，所有 `KeyEvent` 先到本窗口，View 层 `setOnKeyListener` 处理完就结束了，不会继续派发给下层应用；反过来一旦丢焦点，`setOnKeyListener` 也收不到任何按键。
+- **5.4.11 的处理**：丢焦点后 200/600/1500ms 各重试一次 `requestFocus()` + `requestPointerCapture()`（编辑态除外）。
+- 已知残留：抢焦点是尽力而为，系统级对话框、通知栏展开、部分 ROM 的分屏焦点策略下仍可能抢不回来。
+
+#### 6.1.6 状态持久化的历史缺口
 
 - `overlayOpacity` 旧代码只改 StateFlow 不落盘，重启即丢；已补 `FloatingWindowStateManager.saveOverlayOpacity()` 写穿。
 - `overlayOrigin` 是 `FloatingWindowStateManager` 的运行期私有字段（由实测位置推出，见 `updateMeasuredPosition`），**不随 Profile 存储**；布局一致性依赖 Profile 的 `layoutScreenWidth/Height` 基准 + 实测重算。改动测量/缩放逻辑时两者要一起看。
 
-### 6.3.1 重启后右上角按钮被往下挤（1.81 修复）
+#### 6.1.7 设备与环境
 
-- 现象：只有贴近屏幕上边缘的一部分按钮（多在右上角）每次重启后被下移一截，左侧与右下角正常。
-- 根因链条：
-  1. 服务启动时悬浮窗尚未布局，`overlayViewport == null`，`applyActiveProfile()` 退回 `currentScreenSize()`（`WindowMetrics.bounds`，**整屏，含系统栏**），而预设保存的是**可用区域**坐标系。
-  2. `LayoutProjection.position()` 把坐标归一化后 `coerceIn(0f, 1f)`；被拖到 `y<0`（编辑态允许压进上边缘）的按钮在归一化时成为负数，被压成 0，投影结果为 `margin = size*(scale-1)/2`。
-  3. 悬浮层首帧到达时 `onOverlayFrame()` 立即 `persistActiveProfile()`，把这份被压平的坐标连同整屏基准写回预设，之后重启都停在新位置。
-- 修复（三处，缺一不可）：
-  1. `projectLayout` 在 `from ≈ to` 且未旋转时**原样返回**，不做归一化/夹取。
-  2. `onOverlayFrame` **不再自动写盘**，只更新 viewport 并重新投影；持久化仅由用户操作触发。
-  3. `persistActiveProfile` 只在完成首次投影后写 `items`，并用本次 apply 的 `layoutViewport` 作为基准；未投影时保留预设原有 items/layout，避免清空。
-- 回归用例：`LayoutProjectionTest.sameSizeProjectionKeepsEdgeButtonsExactlyInPlace`（同尺寸必须保留负 y）。
-- **红线：不要在 `from == to` 的路径上恢复归一化夹取，也不要在帧变化回调里写盘。**
+- **孤儿 uinput 虚拟屏**：Shizuku 的用户服务独立于应用生命周期，卸载重装/进程被杀后会留下同名虚拟触摸屏（实测累积 11 个同名 `fts_ts`）。5.4.10 起建新设备前先清理孤儿进程。
+- **虚拟设备标识**：`keytap.c` 的 `bus/vendor/product` 曾是 uinput 示例默认的 `0x0006/0x1234/0x5678`，等于自己声明「软件模拟」。5.5.2 起写入真实面板标识 `0x001c/0x0000/0x0000`，`dumpsys input | grep -c 'bus=0x0006'` 应为 0。
 
-### 6.4 批量改动的注意事项
+#### 6.1.8 批量改动的注意事项
 
 仓库里 LF 与 CRLF 两种行尾同时存在，写脚本批量替换时必须按文件探测再还原，否则整个文件都会显示成改动。
 
@@ -728,54 +798,23 @@ DataStore 文件名为 `app_configurations`，键定义集中在 `DataStoreManag
 - **here-string 的坑**：`@'...'@` **不包含末尾换行**，拼接 `$a + $b` 很容易把两行粘成一行（本项目就因此出过 `}                Card(` 的语法错误）。拼完记得显式补 `` `n ``。
 - 临时脚本用完要删掉，不要留在仓库里。
 
-### 6.5 输入焦点必须在悬浮窗手里（键鼠失效类问题的根因）
+### 6.2 未修复
 
-- **现象**：触摸一下屏幕后键鼠全失效；或者用键盘时手机的 `Ctrl+C/V` 没反应。
-- **根因**：`TYPE_APPLICATION_OVERLAY` 窗口持有输入焦点时，所有 `KeyEvent` 先到本窗口，
-  View 层 `setOnKeyListener` 处理完就结束了，不会继续派发给下层应用；反过来一旦丢焦点，
-  `setOnKeyListener` 也收不到任何按键。
-- **5.4.11 的处理**：
-  - 丢焦点后 200/600/1500ms 各重试一次 `requestFocus()` + `requestPointerCapture()`（编辑态与暂停态除外）；
-  - 暂停映射时窗口额外加 `FLAG_NOT_FOCUSABLE` 并 `clearFocus()`，键盘彻底回到当前应用。
-- **红线：暂停分支的 flags 必须同时包含 `NOT_TOUCHABLE` 和 `NOT_FOCUSABLE`。**
-  只加前者时窗口仍吞键盘，剪切板永远用不了。
-- 已知残留：抢焦点是尽力而为，系统级对话框、通知栏展开、部分 ROM 的分屏焦点策略下仍可能抢不回来。
-
-### 6.6 独立按键之间「连出一条长线」——查了两次，两个不同根因
-
-- **现象**：快速交替按两个相距很远的按钮，轨迹回放里两者之间会出现一条直线。
-- **根因一（5.4.6 修）**：`MotionEvent.ACTION_UP` / `ACTION_POINTER_UP` 的触点列表里**仍然包含正在抬起的那个触点**。照抄 `pointerCount` 发给守护进程，它就会以为那根手指还在按着，下一次在别处按下就被读成「同一根手指移动过去」。
-  → `ShizukuSystemServerAPi.toDaemonFrame()` 按 action 过滤：`UP/CANCEL` 发空帧，`POINTER_UP` 去掉 `actionIndex`。
-- **根因二（5.5.2 修）**：`pointerId` 被**立刻复用**。`PointerSlots.acquire()` 取最小空闲槽位，按 C 抬起后槽位立刻空出来，紧接着按 H 又拿到同一个号；而这两帧之间守护进程还没看到释放帧（上层把「抬 C」和「按 H」合进同一帧），于是它认为这根手指从 C 移到了 H。
-  → `PointerSlots` 改 **LRU**（优先发未用过的槽位，刚释放的排到队尾）+ `keytap.c` 改成**先抬起、再新增** + `MAX_SLOTS` 10→16。
-- **根因三（5.5.2 顺带修）**：`EventManagerImpl.removePointer()` 只前移了 `props/coords`，没有前移 `prevX/prevY`——它们存的是「上一帧第 i 个 slot 的坐标」，给 MOVE 补历史采样点时用来插值；错位后历史点会从**另一个触点**的位置插值过来，回退注入路径下同样画线。
-- **红线：`pointerId` 绝不能在相邻两次按下之间复用。** 守护进程只认 id，不认别的。
+- **抢焦点残留**：系统级对话框、通知栏展开、部分 ROM 的分屏策略下仍可能抢不回来。
+- **`FLAG_WINDOW_IS_OBSCURED`**：只要全屏悬浮窗可见且与触点重叠就必为 true；`alpha=0` 会导致 NOT_VISIBLE → 输入不派发 → ANR，`TOUCH_OCCLUSION_NONE` 在 Android 17 已移除。唯一方向是把全屏单窗拆成只覆盖按键包围盒的小窗，但要先解耦「摇杆几何测量」与窗口尺寸。
+- **设备指纹三项**：能力集缺 `ABS_MT_PRESSURE` / `TOUCH_MAJOR` / `TOOL_TYPE`、`phys` 为空、两台同名触摸屏——见 §1.0.3 的威胁评估。
+- **混合输入来源**：真实手指与虚拟屏同局出现即一票否决，属于产品形态问题，没有代码层解法。
+- **系统层与厂商检测**：`tainted` 标记、TEE、小米安全开放服务的模拟点击检测，判定标准不公开，无法自测。
+- **权限组合**：悬浮窗 + `QUERY_ALL_PACKAGES` + 安装 APK + Shizuku，是功能依赖，改不掉。
+- **行为统计**：宏节奏仍部分依赖用户配置；回放是逐点复现；虚拟设备 Classes 与真实面板不完全一致。
 
 ---
 
-## 7. 与下一个 AI 的协作建议
+## 7. 检测风险与使用边界（重要）
 
-- **先读根目录的 [`AI交接文档.txt`](AI交接文档.txt)**。那里有完整背景、当前状态、红线清单、待办优先级和操作手册；本 README 只管代码结构。
-- uinput 辅助程序的源码在 `tools/keytap/keytap.c`，构建命令已验证可逐字节复现，见 §10。
-- **先 `Read` 再改**。状态耦合很重（`FloatingWindowStateManager` 946 行、`EventHandler` 856 行），凭猜测改动的代价很高。
-- 涉及坐标 / 布局基准 / 预设加载 → 回看第 5 节。
-- 涉及 WASD / 开火 / 注入触点 → 回看第 6.1 节。
-- 涉及通知栏 / 前台服务 / 权限 → 回看第 6.2 节。
-- 用户的既有偏好（已被明确要求过，不要回退）：
-  - 中文沟通；
-  - 功能迭代用版本号推进；
-  - 每个功能要有**独立开关**，可按需启用/禁用；
-  - 极端在意**跟手性**，拒绝任何引入延迟的实现；
-  - 不喜欢屏幕上多余的常驻 UI（控制入口已迁到通知栏，屏幕无悬浮气泡）；
-  - 不喜欢半透明窗口；偏好侧边栏常驻展开、按钮样式统一、面板间距充裕。
+本项目是外设模拟 / 输入注入工具。下面按「反作弊实际能读到什么」逐条说明现状、已经改掉了什么、还剩什么，以及为什么还有一层是这个产品形态本身带来的。
 
----
-
-## 8. 检测风险与使用边界（重要）
-
-本项目是外设模拟 / 输入注入工具。下面按「反作弊实际能读到什么」逐条说明现状、4.0 已经改掉了什么、还剩什么，以及为什么还有一层是这个产品形态本身带来的。
-
-### 8.0 本产品不考虑 root
+### 7.0 本产品不考虑 root
 
 **路线约束（4.0 起写进契约）**：本项目只使用 **Shizuku（ADB 级权限）** 注入输入，不要求 root、不需要 Magisk / KernelSU、不加载内核模块、不对 `system_server` 或游戏进程做任何 hook。所有 release 包在未 root 的设备上必须完整可用。
 
@@ -786,86 +825,162 @@ DataStore 文件名为 `app_configurations`，键定义集中在 `DataStoreManag
 3. **系统完整性**：root 会改变 SELinux 状态、`ro.*` 属性、`/system` 校验与 SafetyNet/Play Integrity 结果，这些改动的副作用会扩散到支付、银行、OTA 等与本产品无关的场景。
 4. **维护成本**：`uinput` 需要自己实现多点触控协议 B（slot / `SYN_REPORT` / 压力曲线），并且要和真实触摸屏共存；每台设备的触控面板参数都不同，等于给每个机型维护一份驱动。
 
-因此本仓库**不提供**、也不计划提供 root 方案。需要更强隐藏能力时，请把本节的 8.1.3 当作「这条路能走多远」的说明，而不是待办项。
+因此本仓库**不提供**、也不计划提供 root 方案。需要更强隐藏能力时，请把 §7.3 当作「这条路能走多远」的说明，而不是待办项。
 
-### 8.1 注入事件的真实感
+### 7.1 注入事件的真实感
 
-反作弊能直接读到的字段只有几个：`getDeviceId()` / `getDevice()`、`getSource()`、`eventTime` 与 `SystemClock.uptimeMillis()` 的差、`getHistoricalSize()`、`pressure / size / touchMajor` 的分布、以及事件的时序形状。4.0 对这几个字段做了逐项处理。
+反作弊能直接读到的字段只有这几个：`getDeviceId()` / `getDevice()`、`getSource()`、`eventTime` 与 `SystemClock.uptimeMillis()` 的差、`getHistoricalSize()`、`pressure / size / touchMajor` 的分布，以及事件的时序形状。4.0 起逐项处理，5.x 继续修正：
 
-| 字段 | 3.9 及以前 | 4.0 |
-| --- | --- | --- |
-| `deviceId` | 恒为 0，`InputDevice.getDevice(0)` 返回 null | 取真实触摸屏 id（`InputDevice.getDeviceIds()` 枚举，优先非 virtual 的 `SOURCE_TOUCHSCREEN`），`getDevice()` 不再为 null |
-| `eventTime` | 等于注入瞬间，延迟 0–2ms | 按对数正态反推采集延迟，中位数 13ms、区间 4–45ms，手势内小幅游走并保证严格递增 |
-| `getHistoricalSize()` | 恒为 0 | MOVE 事件按 4ms 上报周期补 1–3 个中间采样，时间戳落在 (downTime, eventTime) 内 |
-| `pressure / size / touchMajor` | DOWN 采样一次后整段手势恒定 | **跟随真实面板**：先判定面板是否上报这些轴（`TouchPanelProfile`），不上报的轴输出系统合成值（压力 1.0、尺寸 0），上报的轴才做按压内漂移。Redmi M098FE 的 `fts_ts` 属于前者，注入值与真实手指完全一致 |
-| 按键落点分布 | 每次按压独立二维高斯（帧间方差 ≈ 均匀采样） | 每个按钮一个稳定锚点 + Rayleigh 抖动，锚点按 2% 安全半径缓慢游走 |
-| 点击 / 宏按住时长 | 分段均匀分布 | 对数正态（中位数 62ms / 55ms，保留长尾） |
+```mermaid
+flowchart LR
+    subgraph F[反作弊可直接读到的字段]
+        F1["getDeviceId / getDevice"]
+        F2["getSource / toolType"]
+        F3["eventTime 与 uptimeMillis 的差"]
+        F4["getHistoricalSize"]
+        F5["pressure / size / touchMajor 分布"]
+        F6["事件时序形状"]
+    end
+
+    subgraph P[现有处理]
+        P1["TouchDeviceResolver<br/>枚举 getDeviceIds<br/>取非 virtual 的 SOURCE_TOUCHSCREEN<br/>getDevice 不再为 null"]
+        P2["恒为 SOURCE_TOUCHSCREEN / FINGER<br/>未模拟手写笔或鼠标混合来源"]
+        P3["TouchClock 对数正态<br/>中位 13ms / 区间 4-45ms<br/>手势内小幅游走且严格递增"]
+        P4["MOVE 按 4ms 周期补 1-3 个历史点<br/>时间戳落在 downTime 与 eventTime 之间"]
+        P5["ContactDrift 按压内持续游走<br/>先判断面板是否上报该轴<br/>不上报就输出系统合成值"]
+        P6["InjectionPacer<br/>最小间隔 4ms<br/>同触点抬手后 18-48ms 才可再按"]
+    end
+
+    F1 --> P1
+    F2 --> P2
+    F3 --> P3
+    F4 --> P4
+    F5 --> P5
+    F6 --> P6
+```
+
+旧实现（3.9 及以前）的问题正好对应这六项：`deviceId` 恒为 0 且 `getDevice(0)` 返回 null；延迟 0–2ms；`getHistoricalSize()` 恒为 0；DOWN 采样一次后整段手势的触点参数恒定；落点是每次独立二维高斯；点击按住时长是分段均匀分布。
 
 实现集中在 `domain/injection/`：
 
 - `TouchRealism.kt`：`TouchClock`（时间戳）、`ContactDrift`（触点几何）、`LandingAnchor`（落点锚定）、`IntervalSampler`（间隔分布）。纯 Kotlin，随机源可注入，`TouchRealismTest` 逐个约束分布形状。
 - `TouchDeviceResolver.kt`：真实触摸屏 deviceId 解析，选择规则是纯函数，可单测。
 
-**仍然存在、且 4.0 没有解决的字段**：
+**仍然存在、且当前没有解决的字段**：
 
 - 事件仍然经 `system_server` 的 `injectInputEvent` 投递，输入派发器侧能看到这条注入记录；应用层读不到，引擎侧只能通过上面这些字段侧信道推断。
 - `getSource()` 恒为 `SOURCE_TOUCHSCREEN`，`getToolType()` 恒为 `FINGER`——真实设备若接了手写笔/鼠标会有混合来源，这里没有模拟。
 - 多指手势里副触点的 `downTime` 与主触点一致（正确行为），但副触点的接触参数复用了同一组漂移状态，多指同时按下时相关性偏高。
 
-### 8.1.1 悬浮窗与授权组合
+### 7.1.1 悬浮窗与授权组合
 
 - `SYSTEM_ALERT_WINDOW` + 前台服务 + Shizuku / ADB 授权，是很多游戏和反作弊会主动枚举的信号。
 - 悬浮窗是 `TYPE_APPLICATION_OVERLAY + MATCH_PARENT` 全屏铺满。播放态虽然是 `FLAG_NOT_TOUCHABLE`（触摸穿透给游戏），但窗口本身仍然存在；4.0 把窗口 `title` 从默认的包名换成了中性描述（`overlay_window_title`），前台服务 subtype 文案也去掉了英文技术描述。
 - **还没做**：把全屏单窗拆成「仅覆盖按键包围盒」的小窗。这件事必须真机验证（坐标原点、`getLocationOnScreen`、拖拽边界、编辑态都能被它带偏），没有验证前不动。
 
-### 8.1.2 行为特征
+### 7.2 反检测：WASD / 键盘 / 鼠标的行为检测
 
-- 4.0 把「每次重新撒点」改成了锚点模型：同一按钮的落点方差明显下降、随时间缓慢漂移，接近真人重复按键的形态。
-- 5.4.7 修掉了最容易被读出来的一条：**轮盘曾经是数学意义上的正圆**（半径方差 0、每圈闭合误差 0、角增量恒为 30°）。真人绕圈做不到，而且判据一个手势就够。现在每次按住重新采样一条不规则闭合曲线（谐波 + 呼吸 + 圆心漂移 + 抖动），角度仍由滚轮格数决定，选中的项目不变。见 §14。
-- 宏的节奏、WASD 换向曲线、开火连点这些仍然是程序生成的。拟人化能降低规律性，但消除不了。
-- 5.4.8 让宏/连按/双击的**落点**也带抖动（锚点 + Rayleigh，最大 6px × 强度）：这些路径以前每一步都精确落在配置像素上，σ_x = σ_y = 0，是最省算力的一种判据。
-- 5.4.10 修掉了一个更显眼的问题：Shizuku 的用户服务独立于应用生命周期，卸载重装/进程被杀后会留下**孤儿的 uinput 虚拟触摸屏**（实测累积 11 个同名 `fts_ts`）。现在建新设备前先清理孤儿进程。
-- **仍未解决**：虚拟设备的 `bus/vendor/product` 仍是 uinput 默认的 `0x0006/0x1234/0x5678`，而真实面板是 `0x001c/0x0000/0x0000`。这是 `keytap.c` 里的编译期常量，改它要重新用 NDK 编译那个 14KB 的二进制。
+设备字段可以伪造，行为统计不行。下面按输入类型分开看「反作弊会统计什么」和「现有实现做到了哪一步」：
 
-### 8.1.4 晃动必须收敛，不能匀速循环
+```mermaid
+flowchart LR
+    subgraph SRC[输入类型]
+        W["WASD 轮盘"]
+        K["键盘：普通键 / 宏 / 连点"]
+        M["鼠标：视角 / 光标"]
+    end
 
-旧实现让 WASD 触点在按住期间无限播乱线。这条既是行为特征（按住十秒还在画同样的曲线），
-也确实影响移动——乱线会把推动方向整体带偏，W 尤其明显。
+    subgraph SIG[可被统计的信号]
+        S1["落点方差 σ<br/>是否每次同一像素"]
+        S2["轨迹曲率 / 半径方差 / 闭合误差 / 角增量"]
+        S3["按住时长 / 松开到再按的间隔"]
+        S4["事件间隔 / 同毫秒事件簇 / 历史采样密度"]
+        S5["静止段是否仍然上报"]
+        S6["宏的固定节拍与固定落点"]
+    end
 
-5.4.11 起：晃动幅度按 1200ms 时间常数指数衰减，4.2 秒后完全静止；换向或重新按下时重置。
-每个方向另有独立系数（W 默认 45%，其余 100%），可在设置页调整。
-- 高回报率鼠标在注入端会降采样（保留总位移、丢弃中间采样点），极端情况下轨迹采样率与真实触摸不同。
+    subgraph MIT2[现有处理]
+        T1["LandingAnchor 锚点 + Rayleigh 抖动<br/>半径最多 6px × 强度"]
+        T2["贝塞尔换向 + LIFT / CROSS / NEAR_LINE<br/>轮盘每次按住重采样不规则闭合曲线"]
+        T3["IntervalSampler 对数正态<br/>点击中位 62ms / 宏中位 55ms"]
+        T4["PendingMoves 合并 + InjectionPacer 整形<br/>保留总位移，摊开事件簇"]
+        T5["静止段按面板频率报 ±0.4px 噪声"]
+        T6["宏间隔随机波动 5-10ms<br/>落点同样走锚点模型"]
+    end
 
-### 8.1.3 root 为什么能做得更好（技术说明，非本产品路线）
+    W --> S2
+    W --> S5
+    K --> S1
+    K --> S3
+    K --> S6
+    M --> S4
+
+    S1 --> T1
+    S2 --> T2
+    S3 --> T3
+    S4 --> T4
+    S5 --> T5
+    S6 --> T6
+```
+
+**WASD / 轮盘**
+
+- 5.4.7 修掉了最容易被读出来的一条：**轮盘曾经是数学意义上的正圆**（半径方差 0、每圈闭合误差 0、角增量恒为 30°）。真人绕圈做不到，而且判据一个手势就够。现在每次按住重新采样一条不规则闭合曲线（谐波 + 呼吸 + 圆心漂移 + 抖动），角度仍由滚轮格数决定，选中的项目不变。
+- 5.4.11 起晃动幅度按 1200ms 时间常数指数衰减，4.2 秒后完全静止；换向或重新按下时重置。旧实现按住十秒还在画同样的曲线，既是行为特征，也确实会把推动方向整体带偏（W 最明显）。
+- 反向切换不再「贴外圈绕行」，改为 LIFT / CROSS / NEAR_LINE 三种走法随机；详见 §3.5。
+- 静止段仍然按面板频率上报噪声——真机手指不动时面板照样报点，「一个点都不发」反而会出现空白段。
+
+**键盘（普通键 / 宏 / 连点）**
+
+- 按住时长改为对数正态（点击中位 62ms、宏中位 55ms，保留长尾），不再是分段均匀分布。
+- 宏/连按/双击的**落点**也带抖动（锚点 + Rayleigh，最大 6px × 强度）。这些路径以前每一步都精确落在配置像素上，σ_x = σ_y = 0，是最省算力的一种判据。
+- 宏的间隔仍保留用户配置，只叠加 5–10ms 随机波动；这是「可用性」和「规律性」之间的折中，节奏本身仍能被统计。
+- 连点 cadence 目前仍是区间均匀采样，可继续改为对数正态。
+
+**鼠标**
+
+- 高回报率鼠标在注入端会降采样：保留总位移、丢弃中间采样点，再用 `InjectionPacer` 把同一毫秒的事件簇摊开。
+- 视角移动走绝对坐标回退 + 单帧断点过滤，避免出现人手不可能完成的瞬移；代价是极端甩枪时会有轻微分段。
+- 光标移动只做显示与坐标计算，1:1 跟随，不额外注入点击（除非用户真的按下左/右键）。
+
+**结论**：行为层只能降低「统计模型」的命中率，降低不了确定性判据（混合来源、`tainted`、TEE、厂商 API）。
+
+### 7.3 root 为什么能做得更好（技术说明，非本产品路线）
 
 这一节只解释边界，不代表代码里有对应实现。
 
-1. **换掉投递通道**：用 `/dev/uinput` 建一个虚拟触摸屏，事件从 `EventReader` → `InputReader` 进入系统，和真实面板走同一条路径。`deviceId` 是真实存在的 `/dev/input/eventX`，时间戳由内核 `input_event` 打，`getHistoricalSize()` 由 `InputReader` 的批处理自然产生——上面 8.1 表格里所有「人工填字段」的问题一次性消失，因为字段不再由应用填。
+1. **换掉投递通道**：用 `/dev/uinput` 建一个虚拟触摸屏，事件从 `EventReader` → `InputReader` 进入系统，和真实面板走同一条路径。`deviceId` 是真实存在的 `/dev/input/eventX`，时间戳由内核 `input_event` 打，`getHistoricalSize()` 由 `InputReader` 的批处理自然产生——§7.1 图里所有「人工填字段」的问题一次性消失，因为字段不再由应用填。
 2. **设备身份一致**：虚拟设备可以声明与真实面板相同的 `name`、`ABS_MT_*` 范围、报告速率和 `INPUT_PROP_DIRECT`，`InputDevice` 枚举里看不出多出来一个「奇怪设备」；配合运行时临时屏蔽真实屏节点，还能避免「两个触摸源同时出现」这种更明显的破绽。
 3. **环境侧收口**：root 下可以不用 ADB 常驻（`su -c` 起服务），`adbd` / `init.svc.adbd` / `Settings.Global.ADB_ENABLED` 这些信号可以真正关掉；Magisk DenyList / Shamiko 能把 root 痕迹和本应用包名从目标进程的可见范围里摘掉。这些是 Shizuku 路线做不到的部分——Shizuku 的存在前提就是那条 adb 通道。
-4. **代价同样真实**：需要解锁 BL；写错 `uinput` 参数会让触摸屏整体失效；SELinux 与 Play Integrity 状态被永久改变；每个机型要单独校准面板参数；系统 OTA 后可能全部失效。这就是 8.0 把它排除在路线之外的原因。
+4. **代价同样真实**：需要解锁 BL；写错 `uinput` 参数会让触摸屏整体失效；SELinux 与 Play Integrity 状态被永久改变；每个机型要单独校准面板参数；系统 OTA 后可能全部失效。这就是 §7.0 把它排除在路线之外的原因。
 
 一句话总结：**Shizuku 路线能做到「事件字段看起来像真的」，root 路线才能做到「事件根本就是真的」。** 本产品选择前者。
 
-### 8.2 安装包与权限面
+### 7.4 安装包与权限面
 
 - 侧载 APK（非应用商店）+ `REQUEST_INSTALL_PACKAGES` + 悬浮窗 + `QUERY_ALL_PACKAGES`（读取已安装应用用于选游戏），会被部分安全软件标为高风险；这是权限组合导致的，不等同于恶意代码。
 - `QUERY_ALL_PACKAGES` 目前是功能依赖（游戏列表需要它），改成手填包名才能去掉，暂不调整。
 - 应用内更新从 GitHub Release 下载 APK。Android 安装器会校验签名，不同签名的包无法覆盖已安装应用；但仓库账号若被入侵并发布新版本，仍有供应链风险。建议只从本仓库 Release 下载，并核对版本号与文件大小。
 
-### 8.3 使用边界
+### 7.5 使用边界
 
 - 多数竞技游戏的用户协议把键鼠映射、宏、自动点击视为外设模拟或作弊；被检测可能导致警告、回滚成绩或封号，风险由使用者承担。
 - 不建议在排位、比赛、带内核反作弊的游戏里使用；不要用宏做自动压枪、连发这类明显非人类的操作。
-- 本项目不读写游戏内存、不修改游戏文件、不注入游戏进程，只做系统级触摸注入；8.1 的改造只改变事件字段的统计形状，不会让它「不可检测」。
+- 本项目不读写游戏内存、不修改游戏文件、不注入游戏进程，只做系统级触摸注入；§7.1 的改造只改变事件字段的统计形状，不会让它「不可检测」。
 
-### 8.4 自测手段：事件探针（debug 构建）
+### 7.6 自测手段：事件探针（debug 构建）
+
+**为什么会有两个安装包**：debug 变体的 `applicationId` 带 `.fpsdebug` 后缀（`com.mori.screenhelper.fpsdebug`），和 release 的 `com.mori.screenhelper` 是两个不同的应用。所以：
+
+- 只装 debug 包：桌面出现两个图标——「屏幕助手」（debug 版主程序）和「事件探针」；
+- debug 与 release 可以同时安装，互不覆盖，也不会互相清数据；
+- 「事件探针」只存在于 debug 源集，release 包里没有这个 Activity，装 release 不会看到它。
 
 `app/src/debug/java/com/devoid/keysync/debug/EventProbeActivity.kt` 是一个只在 debug 包里的采集器：全屏接管触摸，把每条事件的 `source / deviceId / 设备名 / toolType / 历史采样数 / eventTime 延迟 / downTime 差值 / 压力 / 接触尺寸 / 遮挡标记` 打印出来，并给出汇总。
 
 用法：
 
-1. 装 `app-debug.apk`，从桌面图标「事件探针」进入；
+1. 装 `app-debug.apk`，从桌面图标「事件探针」进入（不是从「屏幕助手」里找入口）；
 2. 先用**手指**在屏幕上划几下，记下基准（latency 6–25ms、`hist ≥ 1`、设备名非 null）；
 3. 再开悬浮窗用**映射按键**注入，对比同样字段；
 4. 「导出汇总」得到的文本就是这一版改动的对照基线，换来换去时可以直接比。
@@ -874,24 +989,9 @@ release 包不包含这个 Activity（只在 debug 源集与 `app/src/debug/Andr
 
 ---
 
-## 9. 疑难杂症
+## 8. 附录 A：keytap 重编与部署
 
-记录与业务逻辑无关、由系统/安装时序引起、容易复发的问题。
-
-### 9.1 版本更新后右上角映射整体下移（1.97 修复）
-
-- **现象**：每次安装新版本后第一次启动，贴近屏幕上边缘（多在右上角）的映射整体下移一截；手动重启软件后恢复正常，预设数据本身没有变化。
-- **根因**：悬浮窗是 `TYPE_APPLICATION_OVERLAY + MATCH_PARENT`，视觉位置和注入触点都以 `onOverlayFrame` 里 `getLocationOnScreen` 得到的窗口原点为基准。更新后第一次启动时，窗口常常在状态栏仍显示 / 安装器界面之上创建，被系统 inset 整体下移一个状态栏高度（`origin.y ≠ 0`）。
-- **为什么重启就好**：`overlayOrigin` 是运行期私有字段，不写回预设；重启时窗口已经在游戏全屏环境里创建，origin 回到 0。所以这个偏移只影响「更新后第一次」的那个进程。
-- **修复**：Android 11+ 给悬浮窗参数显式设置 `fitInsetsTypes = 0`、`fitInsetsSides = 0`，禁止拟合系统栏，窗口固定从屏幕左上角全屏开始（`FloatingBubbleService.init()`）。
-- **排查手段**：仍偶发时看日志 `KeySyncLayout` 里的 `origin`，非 `(0,0)` 即命中此问题；必要时补一次强制 `updateViewLayout` 让窗口重新贴合。
-- **红线**：不要靠「把坐标往上减一个状态栏高度」来修，这会在正常启动时反向偏移；问题在窗口原点，不在预设坐标。
-
----
-
-## 10. 附录 A：keytap 重编与部署
-
-`keytap` 是随包的 aarch64 动态链接二进制（14,064 字节），源码在
+`keytap` 是随包的 aarch64 动态链接二进制（14,704 字节），源码在
 `tools/keytap/keytap.c`，随包文件在 `app/src/main/assets/keytap`。
 
 ```powershell
@@ -922,15 +1022,11 @@ adb shell ps -A | grep keytap                        # 期望 2 行
 adb logcat -s UinputDaemon                           # frame ids=[5] → frame ids=[]
 ```
 
-已知遗留：~~`keytap.c` 的 `bus/vendor/product` 仍是 uinput 示例默认值~~
-**已在 5.5.2 解决**：现在写的是真实面板的标识
-`bus=0x001c vendor=0x0000 product=0x0000 version=0x0000`（旧值为 uinput 示例
-默认的 `0x0006/0x1234/0x5678`，等于自己声明「软件模拟」，而
-`InputDevice.getVendorId()/getProductId()` 是公开 API）。
-验证：`dumpsys input | grep -c 'bus=0x0006'` 应为 **0**，
-`grep -c 'bus=0x001c'` 应为 **2**（真实面板 + 虚拟屏）。
+当前 `keytap.c` 写入的是真实面板标识
+`bus=0x001c vendor=0x0000 product=0x0000 version=0x0000`。`InputDevice.getVendorId()/getProductId()`
+是公开 API，所以这三个常量不能留 uinput 示例默认值。
 
-## 11. 附录 B：CI / 发版与排障
+## 9. 附录 B：CI / 发版与排障
 
 发版流程：
 
@@ -977,7 +1073,7 @@ adb logcat -s KeytapUserService
 adb logcat -s EventProbe          # 仅 debug 包
 ```
 
-## 12. 附录 C：预设 JSON 速查
+## 10. 附录 C：预设 JSON 速查
 
 预设源文件在 `data/mapping/`，构建时作为 assets 打包；运行时由
 `MappingPresetRepository` 读取、校验、转换成内部 `DraggableItem`。
@@ -1006,7 +1102,7 @@ adb logcat -s EventProbe          # 仅 debug 包
 - 新增预设：复制 `templates/blank.json` → 改 `id/name/description/items` →
   放入分类目录 → 在 `data/mapping/index.json` 增加索引。
 
-## 13. 附录 D：兼容性清单（历史已处理）
+## 11. 附录 D：兼容性清单（历史已处理）
 
 - **键盘状态容器**：固定数组改为 HashSet/HashMap，厂商特殊 keyCode 不再越界；
 - **DataStore 容错**：`ignoreUnknownKeys / isLenient / coerceInputValues`，
@@ -1021,55 +1117,60 @@ adb logcat -s EventProbe          # 仅 debug 包
 - **多指容量**：活动 pointer 上限 10 → 16；
 - **触点几何**：补 touchMajor/Minor/toolMajor/Minor（24px），避免部分引擎忽略；
 - **ACTION_POINTER 越界**：索引超出时降级为 ACTION_MOVE，避免整条手势被丢弃；
-- **预设切换热键**：DOWN 走映射、UP 才切换；切换前拍快照、切换后重放按住的键，
-  并恢复射击模式常驻触点；
 - **鼠标瞄准**：捕获后读 `AXIS_RELATIVE_X/Y`，raw 差值兜底；灵敏度改为
   `3f × value`；
 - **注入延迟**：ASYNC 注入、专用单线程队列、去掉每事件 sliceArray 分配；
-- **预设系统**：稳定 JSON Schema、normalized/pixel 坐标、22 个内置预设、
-  导入导出、冲突诊断、热键总开关默认关闭。
+- **预设系统**：稳定 JSON Schema、normalized/pixel 坐标、24 个内置预设、
+  导入导出、冲突诊断。
 
-## 14. 附录 E：检测面速查
+## 12. 附录 E：检测面速查
 
-| # | 判据 | 说明 | 当前处理 |
+| # | 判据 | 反作弊怎么读 | 当前处理 |
 | --- | --- | --- | --- |
 | 1 | 落点方差 | 同一按钮多次按压的散布 | 稳定锚点 + Rayleigh 抖动 |
 | 2 | 按住时长 | down→up 间隔分布 | 对数正态（中位 62ms，长尾 125ms） |
-| 3 | 宏节奏 | 固定间隔/长尾 | 对数正态按住时长；间隔保留用户配置 |
-| 4 | 摇杆轨迹 | 直线/圆弧/抖动幅度 | 弧线过渡 + Catmull-Rom 乱线 + 衰减晃动 |
-| 5 | 轨迹节奏 | 每次相同步数/步长 | 步数 4–7、步间 14–34ms、补发 42–78px |
-| 6 | 多指相关性 | 多指压力/面积同步变化 | 每触点独立漂移；本面板不上报压力，输出常量 |
-| 7 | 轮盘几何 | 半径方差/闭合误差/角增量 | 每次按住重采样不规则闭合曲线 |
-| 8 | 脚本落点 | 宏/连按坐标是否固定 | 复用落点锚点模型，最大 6px × 强度 |
-| 9 | 回放一致性 | 同一段操作是否逐点重复 | 回放库原样重放，属于强特征，只用于复查 |
-| 10 | 悬浮窗遮挡标记 | `FLAG_WINDOW_IS_OBSCURED` | 仍为 true，当前架构无法消除 |
-| 11 | 虚拟设备标识 | `Identifier / sysfs 路径 / 热插拔` | 仍为 uinput 默认值，待 P1 处理 |
-| 12 | 权限组合 | 悬浮窗 + 读应用列表 + 安装 APK + Shizuku | 包名/窗口标题已中性化，组合仍在 |
+| 3 | 宏节奏 | 固定间隔 / 长尾 | 对数正态按住时长；间隔保留用户配置 |
+| 4 | 摇杆轨迹 | 直线 / 圆弧 / 抖动幅度 | 弧线过渡 + 乱线 + 衰减晃动 |
+| 5 | 轨迹节奏 | 每次相同步数 / 步长 | 步数 4–7、步间 14–34ms、补发 42–78px |
+| 6 | 多指相关性 | 多指压力 / 面积同步变化 | 每触点独立漂移；面板不上报时输出常量 |
+| 7 | 轮盘几何 | 半径方差 / 闭合误差 / 角增量 | 每次按住重采样不规则闭合曲线 |
+| 8 | 脚本落点 | 宏 / 连按坐标是否固定 | 复用落点锚点模型，最大 6px × 强度 |
+| 9 | 回放一致性 | 同一段操作是否逐点重复 | 回放库原样重放，只用于复查 |
+| 10 | 能力集 | `getMotionRanges()` 是否有压力 / 面积 / toolType | 未补齐；真实低端屏也可能不上报 |
+| 11 | `phys` | 仅 shell / 系统进程可读 | 仍为空；公开 API 拿不到 |
+| 12 | 同名设备 | `getDeviceIds()` + `getName()` | 与真实面板同名，但会多出一台 |
+| 13 | 混合输入来源 | 同局出现多个触摸 deviceId | 只能避免混合操作；一票否决 |
+| 14 | 系统层认证 | `tainted` / TEE / Play Integrity | 无法处理 |
+| 15 | 厂商 API | 小米安全开放服务 模拟点击检测 | 判定标准不公开 |
+| 16 | 权限组合 | 悬浮窗 + 读应用列表 + 安装 APK + Shizuku | 包名 / 窗口标题已中性化，组合仍在 |
+| 17 | 虚拟设备标识 | `bus / vendor / product / sysfs` | 5.5.2 起伪装为真实面板 |
+| 18 | 遮挡标记 | `FLAG_WINDOW_IS_OBSCURED` | 仍然为 true，见 §6.2 |
 
-## 15. 附录 F：已知未解决
-
-- **P1 虚拟设备标识**：`bus=0x0006 / vendor=0x1234 / product=0x5678` 仍是
-  uinput 示例默认值，真实面板是 `0x001c/0x0000/0x0000`；`getVendorId()` 是公开
-  API，改常量重编即可（步骤见 §10）。
-- **P2 遮挡标记**：只要悬浮窗可见且与触摸点重叠，`FLAG_WINDOW_IS_OBSCURED`
-  必为 true；`alpha=0` 会导致 NOT_VISIBLE → 输入不派发 → ANR，
-  `TOUCH_OCCLUSION_NONE` 在 Android 17 已移除。唯一方向是缩小输入接收窗，
-  但必须先把「摇杆几何测量」与「窗口尺寸」解耦，属于独立工程。
-- **P3 其它**：宏节奏仍部分依赖用户配置；虚拟设备 Classes 与真实面板不完全
-  一致；连点 cadence 仍是区间均匀采样，可改对数正态。
-
-## 16. 附录 G：稳定性自检清单
+## 13. 附录 F：稳定性自检清单
 
 发版前至少过一遍：
 
 1. `.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug` 全绿；
-2. 冷启动悬浮窗，确认通知栏 4 个按钮（关闭/隐藏/录制/编辑）文字完整；
+2. 冷启动悬浮窗，确认通知栏 4 个按钮（隐藏/编辑/录制/退出）文字完整；
 3. 按下每个按键，确认无残留触点、无按键间连线；
 4. 多指同时按 WASD + 开火 + 瞄准，确认三指都生效；
 5. 触摸一次屏幕后键鼠仍可用（焦点交接）；
-6. 开关一次暂停/编辑，确认 Ctrl+C/V 可用；
-7. `dumpsys input | grep -c 'vendor=0x1234'` 为 1，`ps -A | grep keytap` 为 2；
+6. 进一次编辑态，确认 Ctrl+C/V 可用；
+7. `dumpsys input | grep -c 'bus=0x0006'` 为 0，`grep -c 'bus=0x001c'` 为 2，`ps -A | grep keytap` 为 2；
 8. 录一段 → 停止 → 回放库 → 回放，确认结束后映射恢复；
 9. 旋转屏幕/重启应用，确认按钮位置和摇杆几何正常；
 10. 卸载重装后确认没有残留虚拟触摸屏。
+
+---
+
+## 14. 新人使用说明（换机型先看这里）
+
+- 本仓库的默认预设、按钮尺寸、落点范围、WASD 半径、灵敏度等，是基于一台 **Redmi M098FE**（1200×2608、`fts_ts` 面板、120Hz）长期实测、并借助 AI 反复调试模拟出来的。**别的手机不一定适用**：面板是否上报压力/面积、悬浮窗可用区域比例、刷新率、系统栏高度、厂商 ROM 的通知栏策略都不同。
+- 建议按这个顺序上手：
+  1. 首页「环境检查」：确认 Shizuku、悬浮窗、注入模式、uinput 自启、触摸屏数量/同名、压力与面积上报情况；
+  2. 装 debug 包打开「事件探针」：先用手指、再用映射按键，确认 `deviceId`、延迟、`getHistoricalSize()` 对得上；
+  3. **不要直接导入旧机型的预设**：坐标按「悬浮窗可用区域」比例保存，换机必然错位；用内置预设做参考，按自己屏幕重建布局；
+  4. 先关拟人化调跟手，再逐项打开；跟手性优先于任何统计特征；
+  5. 开启内核注入后确认首页没有红色警示条；有警示说明虚拟设备没建起来，此时事件会被直接丢弃（禁止自动回退），不要以为是按键失灵。
+- 更新：从 GitHub Release 或应用内更新安装。debug 包（`.fpsdebug`）与 release 包可以共存，日常使用请用 release，debug 只用来跑事件探针。
 

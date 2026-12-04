@@ -260,7 +260,7 @@ class FloatingBubbleService : Service() {
             if (sm.keysVisible.value) R.string.notification_action_hide_keys
             else R.string.notification_action_show_keys
         )
-        val pauseLabel = getString(R.string.notification_action_close)
+        val exitLabel = getString(R.string.notification_action_close)
         val replayState = ReplayCoordinator.state.value
         val replaying = replayState.phase != ReplayCoordinator.Phase.IDLE
         return NotificationCompat.Builder(this, CHANNEL_ID).apply {
@@ -282,7 +282,8 @@ class FloatingBubbleService : Service() {
                 }
             )
             // HyperOS 上 action 多一个就会把文字压成「关…」甚至空白，所以固定 4 个、
-            // 每个标签最多 2 个字：关闭 / 隐藏 / 录制（回放中为停止）/ 编辑。
+            // 每个标签最多 2 个字：隐藏 / 编辑 / 录制（回放中为停止）/ 退出。
+            // 「退出」= 停止前台服务并移除悬浮窗，下次从应用重新启动。
             // 回放库入口只在主界面播放图标和「轨迹已保存」通知里，不放进常驻通知。
             setStyle(NotificationCompat.BigTextStyle())
             setContentIntent(settingsPendingIntent())
@@ -290,8 +291,8 @@ class FloatingBubbleService : Service() {
             setSilent(true)
             setOnlyAlertOnce(true)
             setPriority(NotificationCompat.PRIORITY_LOW)
-            addAction(0, pauseLabel, servicePendingIntent(ACTION_CLOSE_OVERLAY, 106))
             addAction(0, keysLabel, servicePendingIntent(ACTION_TOGGLE_KEYS, 102))
+            addAction(0, editLabel, servicePendingIntent(ACTION_TOGGLE_EDIT, 101))
             if (replaying) {
                 addAction(
                     0,
@@ -308,7 +309,7 @@ class FloatingBubbleService : Service() {
                     servicePendingIntent(ACTION_TOGGLE_TRAJECTORY, 107)
                 )
             }
-            addAction(0, editLabel, servicePendingIntent(ACTION_TOGGLE_EDIT, 101))
+            addAction(0, exitLabel, servicePendingIntent(ACTION_CLOSE_OVERLAY, 106))
         }.build()
     }
 
