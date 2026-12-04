@@ -188,7 +188,9 @@ enum class DraggableItemType {
     // 追加项（不改既有项位置）
     BACKPACK, MAP, QUICK_SWITCH, USE, ESC,
     // 通用「按住」键：VariableKey + HOLD 模式，自定义按键，用于探头等按住操作
-    HOLD_KEY
+    HOLD_KEY,
+    // 连按落点：独立预设按钮，只承载「触发键 + 落点」配置，自身不注入触点。
+    EXTRA_TAP
 }
 
 /**
@@ -226,6 +228,8 @@ fun DraggableItemType.defaultKeyCode(): Int = when (this) {
     DraggableItemType.QUICK_SWITCH -> KeyEvent.KEYCODE_Q
     DraggableItemType.USE -> KeyEvent.KEYCODE_E
     DraggableItemType.ESC -> KeyEvent.KEYCODE_ESCAPE
+    // 连按落点默认绑 ESC：最常见的用法是关背包后补点其他位置。
+    DraggableItemType.EXTRA_TAP -> KeyEvent.KEYCODE_ESCAPE
     // 可变键 / 摇杆组 / 旧的背包地图合体键 / 按住键：无独立默认键
     DraggableItemType.KEY,
     DraggableItemType.HOLD_KEY,

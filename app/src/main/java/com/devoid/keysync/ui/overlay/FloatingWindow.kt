@@ -315,6 +315,10 @@ fun ItemsContainer(
         // 手绘范围：绘制中全屏接管点击，逐点加点形成多边形。
         if (showKeys) {
         containerItems.forEach { item ->
+            // 连按落点只承载配置，播放态不渲染，避免看起来像一个可点的按钮。
+            if (!editing && item is DraggableItem.FixedKey &&
+                item.type == DraggableItemType.EXTRA_TAP
+            ) return@forEach
             key(item.id) {
 
                 var position by remember(item.id, item.position) { mutableStateOf(item.position) }
@@ -458,7 +462,11 @@ fun ItemsContainer(
                             GenericFixedKey(
                                 modifier = Modifier.onSizeChanged { onSizeChangeListener(it) },
                                 sizeDp = item.customSizeDp.dp,
-                                label = item.keyCode.keyCodeToString(),
+                                label = if (item.type == DraggableItemType.EXTRA_TAP) {
+                                    "连 " + item.keyCode.keyCodeToString().removePrefix("KEYCODE_")
+                                } else {
+                                    item.keyCode.keyCodeToString()
+                                },
                                 iconRes = when (item.type) {
                                     DraggableItemType.SHOOTING_MODE -> R.drawable.move
                                     DraggableItemType.FIRE -> R.drawable.bullet
@@ -878,6 +886,34 @@ fun ItemsContainer(
                     aimRecenterMode = aimRecenterMode,
                     onAimRecenterModeChange = onAimRecenterModeChange,
                 )
+            } else if (target.type == DraggableItemType.EXTRA_TAP) {
+                // 连按落点专用按钮：绑定触发键 + 管理落点；不参与按键唯一性检查。
+                KeyCaptureDialog(
+                    currentKeyCode = target.keyCode,
+                    currentWheelRadius = target.wheelRadius,
+                    onWheelRadiusChange = { target.wheelRadius = it },
+                    currentWheelCenterOffset = target.wheelCenterOffset,
+                    onWheelCenterOffsetChange = { target.wheelCenterOffset = it },
+                    currentSizeDp = target.customSizeDp,
+                    onSizeDpChange = { onUpdateItemSize(target.id, it) },
+                    currentTouchMode = target.touchMode,
+                    onConfirm = { newCode, touchMode ->
+                        onUpdateKeyCode(target.id, newCode, touchMode)
+                        configuringFixedKey = null
+                    },
+                    onDismiss = { configuringFixedKey = null },
+                    onKeyCaptureChanged = onKeyCaptureChanged,
+                    onRequestFocus = onRequestFocus,
+                    extraTapPoints = extraTapPoints,
+                    onAddExtraTap = { onAddExtraTapPoint(target.keyCode) },
+                    onClearExtraTaps = { onClearExtraTapPoints(target.keyCode) },
+                    onRemoveExtraTap = { code, index -> onRemoveExtraTapPoint(code, index) },
+                    conflictKeys = emptySet(),
+                    onDelete = {
+                        onRemove(target.id)
+                        configuringFixedKey = null
+                    }
+                )
             } else {
                 KeyCaptureDialog(
                     currentKeyCode = target.keyCode,
@@ -920,10 +956,6 @@ fun ItemsContainer(
                 onDismiss = { configuringVariableKey = null },
                 onKeyCaptureChanged = onKeyCaptureChanged,
                 onRequestFocus = onRequestFocus,
-                extraTapPoints = extraTapPoints,
-                onAddExtraTap = { onAddExtraTapPoint(it) },
-                onClearExtraTaps = { onClearExtraTapPoints(it) },
-                onRemoveExtraTap = { code, index -> onRemoveExtraTapPoint(code, index) },
                 conflictKeys = otherOccupiedKeys(containerItems, target.id),
                 onDelete = {
                     onRemove(target.id)
@@ -949,10 +981,6 @@ fun ItemsContainer(
                 onDismiss = { configuringCancelableKey = null },
                 onKeyCaptureChanged = onKeyCaptureChanged,
                 onRequestFocus = onRequestFocus,
-                extraTapPoints = extraTapPoints,
-                onAddExtraTap = { onAddExtraTapPoint(it) },
-                onClearExtraTaps = { onClearExtraTapPoints(it) },
-                onRemoveExtraTap = { code, index -> onRemoveExtraTapPoint(code, index) },
                 conflictKeys = otherOccupiedKeys(containerItems, target.id),
                 onDelete = {
                     onRemove(target.id)
@@ -1400,9 +1428,13 @@ private fun DraggableItem.occupiedKeyCodes(): List<Int> = when (this) {
     )
 }
 
-/** 除自己以外，布局里已经被占用的按键集合。 */
+/** 除自己以外，布局里已经被占用的按键集合。
+ *  连按落点按钮只承载配置、不注入触点，不参与按键唯一性检查。 */
 private fun otherOccupiedKeys(items: List<DraggableItem>, selfId: Int): Set<Int> =
-    items.filter { it.id != selfId }.flatMap { it.occupiedKeyCodes() }.toSet()
+    items.filter {
+        it.id != selfId &&
+            !(it is DraggableItem.FixedKey && it.type == DraggableItemType.EXTRA_TAP)
+    }.flatMap { it.occupiedKeyCodes() }.toSet()
 
 @Composable
 fun KeyCaptureDialog(    currentWheelRadius: Float = 50f,
@@ -1528,8 +1560,8 @@ fun KeyCaptureDialog(    currentWheelRadius: Float = 50f,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    "同一按键在 ${com.devoid.keysync.model.EXTRA_TAP_WINDOW_MS}ms 内连续按下时，第 2 次起依次点击对应落点（最多 $MAX_EXTRA_TAP_POINTS 个），本体始终照常触发。" +
-                        "开启设置里的「ESC 按下后批量点击落点」后，ESC 每次按下都会延迟依次点击它的全部落点。添加后在编辑态拖动小圆圈定位。",
+                    "这是独立按钮：只承载触发键与落点，本身不注入触点。同一按键在 ${com.devoid.keysync.model.EXTRA_TAP_WINDOW_MS}ms 内连续按下时，第 2 次起依次点击对应落点（最多 $MAX_EXTRA_TAP_POINTS 个）；同一按键的普通按钮仍照常触发。" +
+                        "开启设置里的「ESC 按下后批量点击落点」后，该键每次按下都会延迟依次点击它的全部落点。添加后在编辑态拖动小圆圈定位。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1753,7 +1785,6 @@ fun EditToolbar(
     onCancelEdits: () -> Unit = {},
     onAddItem: (DraggableItemType) -> Unit,
     onAddDiscardPoint: () -> Unit = {},
-    onAddEscTapPoint: () -> Unit = {},
 ) {
     var itemsMenuVisible by remember { mutableStateOf(false) }
     // 点「完成」先弹确认：误触拖动后可以直接回退到进入编辑前的布局。
@@ -1850,9 +1881,6 @@ fun EditToolbar(
                 }, onAddDiscardPoint = {
                     onAddDiscardPoint()
                     itemsMenuVisible = false
-                }, onAddEscTapPoint = {
-                    onAddEscTapPoint()
-                    itemsMenuVisible = false
                 })
             }
         }
@@ -1900,7 +1928,6 @@ fun MenuItems(
     modifier: Modifier = Modifier,
     onItemClick: (DraggableItemType) -> Unit,
     onAddDiscardPoint: () -> Unit = {},
-    onAddEscTapPoint: () -> Unit = {}
 ) {
     val itemModifier = Modifier
         .size(30.dp)
@@ -1991,7 +2018,7 @@ fun MenuItems(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     MenuCell(itemModifier, symbol("▮"), "丢弃点") { onAddDiscardPoint() }
-                    MenuCell(itemModifier, symbol("E"), "ESC 落点") { onAddEscTapPoint() }
+                    MenuCell(itemModifier, symbol("连"), "连按落点") { onItemClick(DraggableItemType.EXTRA_TAP) }
                     Spacer(modifier = Modifier.size(30.dp))
                     Spacer(modifier = Modifier.size(30.dp))
                 }

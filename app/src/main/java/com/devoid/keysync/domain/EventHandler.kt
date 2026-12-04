@@ -2795,6 +2795,8 @@ class EventHandler(
                 }
 
                 is DraggableItem.FixedKey -> {
+                    // 连按落点按钮只承载配置，不在自身位置注入触点，也不占用 keyMap。
+                    if (item.type == DraggableItemType.EXTRA_TAP) return@forEach
                     val k = item.keyCode
                     val center = item.touchCenter ?: item.position + Offset(item.size / 2f, item.size / 2f)
                     keyMap[k] = KeyMap(position = center, end = center, hitSizePx = item.size.toFloat())

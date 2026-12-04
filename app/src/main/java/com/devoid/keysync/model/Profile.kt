@@ -37,8 +37,8 @@ data class Profile(
     /** Ordered independent click points, separate from ordinary key bindings. */
     val macros: List<ClickMacro> = emptyList(),
     /**
-     * 连按落点：同一按键快速连按时，第 2/3/4 次按下额外点击的坐标（屏幕 px）。
-     * 每个按键最多 [MAX_EXTRA_TAP_POINTS] 个；本体始终照常触发。
+     * 连按落点：归属于某个物理按键的额外触点（独立「连按落点」按钮配置，最多 6 个）。
+     * 普通按钮仍照常触发，落点按钮自身不注入触点。
      */
     val extraTapPoints: List<ExtraTapPoint> = emptyList(),
     /** 拖拽丢弃落点（悬浮层坐标，竖条中心）。null = 尚未放置。 */

@@ -898,9 +898,9 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                "任何配了「连按落点」的键都适用：本体映射照常触发，按键松开后等待设定时间，" +
+                                "任何配了「连按落点」的键都适用：普通按钮照常触发，按键松开后等待设定时间，" +
                                     "再依次点击该键的全部落点，落点之间间隔可调。例如 ESC 关背包后补点，" +
-                                    "或 F 交互后补点另一个位置。落点在按键的齿轮里或工具菜单添加。",
+                                    "或 F 交互后补点另一个位置。落点通过编辑态「＋」→「工具」→「连按落点」按钮配置。",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -1052,7 +1052,28 @@ class FloatingWindowStateManager @Inject constructor(
         val viewport = overlayViewport ?: currentScreenSize()
         val currentW = viewport.x.toInt()
         val currentH = viewport.y.toInt()
-        val items = active.items
+        // 旧预设把连按落点挂在普通按键上；升级后补一个独立的「连按落点」按钮，
+        // 让这些落点仍然有入口可编辑（只补内存，不在这里写盘）。
+        val extraTapKeys = active.extraTapPoints.map { it.keyCode }.distinct()
+        val groupKeys = active.items.filterIsInstance<DraggableItem.FixedKey>()
+            .filter { it.type == DraggableItemType.EXTRA_TAP }
+            .map { it.keyCode }
+            .toSet()
+        val missingExtraTapKeys = extraTapKeys.filterNot { it in groupKeys }
+        val items = if (missingExtraTapKeys.isEmpty()) {
+            active.items
+        } else {
+            val baseId = (active.items.maxOfOrNull { it.id } ?: 0) + 1
+            active.items + missingExtraTapKeys.mapIndexed { index, key ->
+                DraggableItem.FixedKey(
+                    id = baseId + index,
+                    position = Offset(240f, 520f + index * 70f),
+                    size = 0,
+                    type = DraggableItemType.EXTRA_TAP,
+                    keyCode = key,
+                )
+            }
+        }
         layoutViewport = viewport
         _containerItems.value = items
         _appConfig.value = active.appConfig
@@ -1615,7 +1636,9 @@ class FloatingWindowStateManager @Inject constructor(
                 DraggableItem.WASDGroup(itemID, offset)
 
             // 射击三件套仍是固定键：开火 / 开镜 / 射击模式切换，各自有专用语义。
-            DraggableItemType.FIRE, DraggableItemType.SCOPE, DraggableItemType.SHOOTING_MODE ->
+            // 连按落点也是固定键：只承载「触发键 + 落点」配置，自身不注入触点。
+            DraggableItemType.FIRE, DraggableItemType.SCOPE, DraggableItemType.SHOOTING_MODE,
+            DraggableItemType.EXTRA_TAP ->
                 DraggableItem.FixedKey(
                     itemID,
                     offset,
@@ -1641,14 +1664,34 @@ class FloatingWindowStateManager @Inject constructor(
      * the EventHandler so the new binding takes effect immediately.
      */
     fun updateFixedKeyCode(itemId: Int, newKeyCode: Int, touchMode: TouchMode?) {
+        val previous = _containerItems.value.firstOrNull { it is DraggableItem.FixedKey && it.id == itemId }
+            as? DraggableItem.FixedKey
         val updated = _containerItems.value.map { item ->
             if (item is DraggableItem.FixedKey && item.id == itemId) {
                 item.copy(keyCode = newKeyCode, touchMode = touchMode).withMeasuredPositionFrom(item)
             } else item
         }
         _containerItems.value = updated
+        // 连按落点按钮改绑后，把旧键的落点一起搬到新键，避免配置凭空消失。
+        if (previous?.type == DraggableItemType.EXTRA_TAP && previous.keyCode != newKeyCode) {
+            migrateExtraTapKeyCode(previous.keyCode, newKeyCode)
+        }
         eventHandler.updateKeyMapping(updated)
         persistActiveProfile()
+    }
+
+    /** 把 [from] 键下的连按落点迁移到 [to] 键，按坐标去重。 */
+    private fun migrateExtraTapKeyCode(from: Int, to: Int) {
+        if (from == to) return
+        val profile = _profiles.value.firstOrNull { it.id == _activeProfileId.value } ?: return
+        val moved = profile.extraTapPoints.filter { it.keyCode == from }
+        if (moved.isEmpty()) return
+        val existing = profile.extraTapPoints.filter { it.keyCode == to }
+        val merged = existing + moved
+            .filterNot { m -> existing.any { it.x == m.x && it.y == m.y } }
+            .map { it.copy(keyCode = to) }
+        val rest = profile.extraTapPoints.filter { it.keyCode != from && it.keyCode != to }
+        updateExtraTapPoints(rest + merged)
     }
 
     /**
@@ -1713,7 +1756,7 @@ class FloatingWindowStateManager @Inject constructor(
     }
 
     /**
-     * 为指定按键添加一个连按落点（最多 3 个）。
+     * 为指定按键添加一个连按落点（最多 6 个）。
      * 默认放在该按键右下 90px 处，随后可在编辑态直接拖动。
      */
     fun addExtraTapPoint(keyCode: Int) {
@@ -2590,7 +2633,12 @@ class FloatingWindowStateManager @Inject constructor(
     }
 
     fun removeItem(id: Int) {
+        val removed = _containerItems.value.firstOrNull { it.id == id }
         _containerItems.value = _containerItems.value.filterNot { it.id == id }
+        // 删掉连按落点按钮时，连它名下的落点一起清理，避免留下无法编辑的孤儿数据。
+        if (removed is DraggableItem.FixedKey && removed.type == DraggableItemType.EXTRA_TAP) {
+            clearExtraTapPoints(removed.keyCode)
+        }
         eventHandler.updateKeyMapping(_containerItems.value)
         refreshAreasForItems()
         persistActiveProfile()

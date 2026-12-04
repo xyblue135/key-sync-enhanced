@@ -1123,9 +1123,6 @@ class FloatingBubbleService : Service() {
                             onCancelEdits = { stateManager.get().cancelEditMode() },
                             onAddItem = { stateManager.get().addNewItem(it) },
                             onAddDiscardPoint = { stateManager.get().addDiscardPoint() },
-                            onAddEscTapPoint = {
-                                stateManager.get().addExtraTapPoint(android.view.KeyEvent.KEYCODE_ESCAPE)
-                            },
                         )
                     }
                 }
