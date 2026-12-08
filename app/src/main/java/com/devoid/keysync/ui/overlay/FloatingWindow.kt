@@ -448,7 +448,7 @@ fun ItemsContainer(
 
                                 }, onPanIconDrag = { dragAmount ->
                                 val scaleAmount = scale + (dragAmount.y / 500)
-                                scale = max(min(scaleAmount, 1.4f), 0.6f)
+                                scale = max(min(scaleAmount, 1.5f), 0.4f)
                                 item.scale = scale
                             }, pressedKeys = pressedKeys, editable = editing)
                         }
@@ -639,6 +639,9 @@ fun ItemsContainer(
                 var releaseTapDelayMax by remember(target.id) {
                     mutableIntStateOf(target.releaseTapDelayMaxMs.coerceIn(0, 300))
                 }
+                var wasdScale by remember(target.id) {
+                    mutableFloatStateOf(target.scale.coerceIn(0.4f, 1.5f))
+                }
                 Column(Modifier.padding(24.dp).widthIn(min = 240.dp)) {
                     Text("方向随机偏移", style = MaterialTheme.typography.titleMedium)
                     Text("±${String.format("%.1f", angleJitter)}°（每次换向重新采样）")
@@ -715,6 +718,19 @@ fun ItemsContainer(
                         )
                     }
                     Spacer(Modifier.size(12.dp))
+                    Text("WASD 整体大小", style = MaterialTheme.typography.titleMedium)
+                    Text("${(wasdScale * 100).roundToInt()}%（布局与默认推杆半径同步缩放）")
+                    Slider(
+                        value = wasdScale.coerceIn(0.4f, 1.5f),
+                        onValueChange = { wasdScale = it },
+                        valueRange = 0.4f..1.5f,
+                    )
+                    Text(
+                        "WASD 游玩时不再显示按键外观，大小只影响它的逻辑布局和默认推杆半径。" +
+                            "适配游戏里的小轮盘时调小（建议 40–70%），再用下面的「范围倍数」微调实际推杆距离。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.size(12.dp))
                     Text("WASD 摇杆范围", style = MaterialTheme.typography.titleMedium)
                     Text("范围倍数：${String.format("%.2f", rangeScale)}×（1.00 = 与按键布局一致）")
                     Slider(
@@ -776,6 +792,7 @@ fun ItemsContainer(
                                 // 恢复默认：误触调乱之后一键回到初始手感。
                                 centerJitter = 15f
                                 rangeScale = 1f
+                                wasdScale = 1f
                                 angleJitter = 4f
                                 startBias = 30f
                                 releaseTap = true
@@ -806,6 +823,7 @@ fun ItemsContainer(
                                         300
                                     )
                                 target.rangeScale = rangeScale.coerceIn(0.3f, 2f)
+                                target.scale = wasdScale.coerceIn(0.4f, 1.5f)
                                 configuringWasd = null
                                 wasdSprintPreview = null
                             }) { Text("保存") }

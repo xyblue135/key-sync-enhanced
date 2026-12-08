@@ -11,6 +11,13 @@ data class AppConfig(
     // 鼠标指针灵敏度（0.1..1.0），随预设保存：切换预设时自动应用。
     val pointerSensitivity: Float = Default.pointerSensitivity,
     /**
+     * 唤出光标后的鼠标移动倍率（0.5..3.0），随预设保存。
+     *
+     * 和 [pointerSensitivity] 分开：射击模式追求跟手，用 0.3x..3x 映射；
+     * 唤出光标后是桌面式定位，1:1 往往偏慢，单独给一个倍率。
+     */
+    val cursorSensitivity: Float = Default.cursorSensitivity,
+    /**
      * 垂直方向灵敏度系数（相对水平），随预设保存。
      *
      * 手游的纵向视角行程通常远小于横向（俯仰角被限制在 ±60° 左右），同一个
@@ -26,6 +33,7 @@ data class AppConfig(
             cancellableTouchMode = TouchMode.TAP,
             normalBtnTouchMode = TouchMode.TAP,
             pointerSensitivity = 0.5f,
+            cursorSensitivity = 1.5f,
             aimVerticalScale = 0.2f,
         )
     }

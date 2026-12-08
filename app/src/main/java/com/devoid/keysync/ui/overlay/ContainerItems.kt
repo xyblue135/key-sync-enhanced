@@ -250,6 +250,10 @@ fun WASDKeysGroup(
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
+                // WASD 只是逻辑摇杆，游玩时不需要画出 W/A/S/D 外观；
+                // 保留透明布局是为了继续测量 center / w / a / s / d，
+                // 编辑态仍显示，方便拖动和调大小。
+                .alpha(if (editable) 1f else 0f)
                 .clip(KeyShape)
                 .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), KeyShape)
                 .background(Color.Black.copy(alpha = 0.1f))

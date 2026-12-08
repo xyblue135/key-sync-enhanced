@@ -683,7 +683,31 @@ fun SettingsScreen(
                             newConfig = newConfig.copy(pointerSensitivity = it)
                         })
                     Text(
-                        "跟随当前预设保存，切换预设会各自恢复；改动需点保存生效。",
+                        "只作用于射击模式转视角，跟随当前预设保存；唤出光标后的速度用下一项单独调。",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "光标灵敏度（唤出鼠标）",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text("${(newConfig.cursorSensitivity * 100).roundToInt()} %")
+                    }
+                    Slider(
+                        value = newConfig.cursorSensitivity,
+                        valueRange = 0.5f..3f,
+                        steps = 24,
+                        onValueChange = {
+                            newConfig = newConfig.copy(cursorSensitivity = it)
+                        })
+                    Text(
+                        "只影响唤出光标后的移动速度，不改变射击模式的转视角灵敏度；" +
+                            "100% = 原来的 1:1。跟随预设保存，改动需点保存生效。",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

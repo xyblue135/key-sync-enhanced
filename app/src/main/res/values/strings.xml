@@ -251,6 +251,9 @@
     <string name="notification_action_stop">停止</string>
     <string name="notification_action_start_trajectory">录制</string>
     <string name="trajectory_started">轨迹录制已开始，最长 60 秒，再点一次停止并保存</string>
+    <string name="input_keyboard_lost">键盘已断开，已释放对应按键</string>
+    <string name="input_mouse_lost">鼠标已断开，已重置鼠标状态</string>
+    <string name="input_keyboard_mouse_lost">键鼠已断开，已释放对应状态</string>
     <string name="trajectory_empty">没有录到任何触点或按键</string>
     <string name="replay_channel_name">轨迹回放</string>
     <string name="replay_channel_desc">录制保存与回放库的通知</string>

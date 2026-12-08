@@ -13,10 +13,13 @@ import android.content.ContentValues
 import android.content.res.Configuration
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.hardware.input.InputManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
@@ -170,6 +173,9 @@ class FloatingBubbleService : Service() {
      * 「触摸一次屏幕之后键鼠全部失效」。系统重新分配焦点有延迟，所以分几次重试。
      */
     private val FOCUS_RECOVERY_DELAYS_MS = longArrayOf(200L, 600L, 1500L)
+    /** 瞬时失焦保留状态的时长；超过这个时间仍没焦点才彻底清空输入。 */
+    private const val FOCUS_LOSS_CLEAR_DELAY_MS = 1000L
+    private const val CAPTURE_WATCHDOG_INTERVAL_MS = 500L
         /** 关闭悬浮窗：与设置页「恢复默认」上方的「关闭悬浮窗」同一行为。 */
         private const val ACTION_CLOSE_OVERLAY = "com.mori.screenhelper.action.CLOSE_OVERLAY"
         private const val ACTION_TOGGLE_TRAJECTORY = "com.mori.screenhelper.action.TOGGLE_TRAJECTORY"
@@ -191,11 +197,89 @@ class FloatingBubbleService : Service() {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var containerView: ComposeView? = null
     private var overlayInitialized = false
+    private var focusLossClearJob: Job? = null
+    private var captureWatchdogView: ComposeView? = null
+    private var inputManager: InputManager? = null
+    private var inputDeviceListenerRegistered = false
+    private val knownInputDevices = HashMap<Int, Int>()
     // 通知刷新监听只允许挂一次：每个通知 action 都会重入 onStartCommand。
     private var notificationObserverStarted = false
     private var trajectoryAutoStopJob: Job? = null
     private val replayStore by lazy { ReplayStore(File(filesDir, "replays")) }
     private val replayPill by lazy { ReplayStopPill(this) { ReplayCoordinator.stop() } }
+
+    /**
+     * 播放态每 500ms 检查一次：窗口有焦点但鼠标捕获丢了就主动补。
+     * 失焦触发的 200/600/1500ms 重试只覆盖“焦点回来”的瞬间；如果焦点一直在，
+     * 但捕获被系统悄悄释放，就会一直收不到鼠标移动。
+     */
+    private val captureWatchdog = object : Runnable {
+        override fun run() {
+            val view = captureWatchdogView ?: return
+            val sm = stateManager.get()
+            if (!sm.isEditMode.value && !sm.mappingPaused.value &&
+                view.isAttachedToWindow && view.hasWindowFocus() && !view.hasPointerCapture()
+            ) {
+                view.requestFocus()
+                runCatching { view.requestPointerCapture() }
+            }
+            if (captureWatchdogView === view) {
+                view.postDelayed(this, CAPTURE_WATCHDOG_INTERVAL_MS)
+            }
+        }
+    }
+
+    /**
+     * 键鼠热插拔监听：
+     * - 键盘被重新枚举时只释放该设备按下的键，避免 W/Shift 卡住；
+     * - 鼠标被重新枚举时重置位移基准，避免重连第一帧用旧坐标甩视角；
+     * - 不重建 uinput，也不清空另一类设备的状态。
+     */
+    private val inputDeviceListener = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) {
+            val device = InputDevice.getDevice(deviceId) ?: return
+            knownInputDevices[deviceId] = device.sources
+        }
+
+        override fun onInputDeviceRemoved(deviceId: Int) {
+            val sources = knownInputDevices.remove(deviceId) ?: return
+            val keyboard = sources and InputDevice.SOURCE_KEYBOARD != 0
+            val mouse = sources and (
+                InputDevice.SOURCE_MOUSE or InputDevice.SOURCE_MOUSE_RELATIVE or
+                    InputDevice.SOURCE_TOUCHPAD
+                ) != 0
+            if (!keyboard && !mouse) return
+            if (keyboard) {
+                stateManager.get().onKeyboardDeviceRemoved(deviceId)
+            }
+            if (mouse) {
+                stateManager.get().onMouseDeviceRemoved()
+            }
+            val message = when {
+                keyboard && mouse -> R.string.input_keyboard_mouse_lost
+                keyboard -> R.string.input_keyboard_lost
+                else -> R.string.input_mouse_lost
+            }
+            Toast.makeText(this@FloatingBubbleService, message, Toast.LENGTH_SHORT).show()
+        }
+
+        override fun onInputDeviceChanged(deviceId: Int) {
+            val device = InputDevice.getDevice(deviceId) ?: return
+            knownInputDevices[deviceId] = device.sources
+        }
+    }
+
+    private fun registerInputDeviceListener() {
+        if (inputDeviceListenerRegistered) return
+        val manager = getSystemService(InputManager::class.java) ?: return
+        inputManager = manager
+        knownInputDevices.clear()
+        InputDevice.getDeviceIds().forEach { id ->
+            InputDevice.getDevice(id)?.let { knownInputDevices[id] = it.sources }
+        }
+        manager.registerInputDeviceListener(inputDeviceListener, Handler(Looper.getMainLooper()))
+        inputDeviceListenerRegistered = true
+    }
 
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -1178,12 +1262,21 @@ class FloatingBubbleService : Service() {
         }
         composeView.viewTreeObserver.addOnWindowFocusChangeListener { focused ->
             if (!focused) {
-                // Key/button UP may go to the notification shade or another window.
-                // End the gesture now; never replay stale held keys on focus recovery.
-                stateManager.get().clearActivePointers()
+                // Tab/ESC 打开游戏 UI 时焦点可能短暂切走。先保留按键和射击状态，
+                // 1s 后仍没焦点才清空；否则 clearActivePointers 会把刚恢复的射击
+                // 模式又关掉，表现成“人能跑、鼠标不能转视角”。
                 composeView.releasePointerCapture()
                 scheduleFocusRecovery()
+                focusLossClearJob?.cancel()
+                focusLossClearJob = scope.launch {
+                    delay(FOCUS_LOSS_CLEAR_DELAY_MS)
+                    if (!composeView.hasWindowFocus()) {
+                        stateManager.get().clearActivePointers()
+                    }
+                }
             } else {
+                focusLossClearJob?.cancel()
+                focusLossClearJob = null
                 if (stateManager.get().isEditMode.value) {
                     // 从通知栏进编辑态时，通知栏收起的过程中可能抢走焦点。编辑态
                     // 一旦丢焦点，View 层 setOnKeyListener 就收不到按键（按钮一直显示
@@ -1224,6 +1317,9 @@ class FloatingBubbleService : Service() {
             }
             false
         }
+        captureWatchdogView = composeView
+        composeView.postDelayed(captureWatchdog, CAPTURE_WATCHDOG_INTERVAL_MS)
+        registerInputDeviceListener()
         return composeView
     }
 
@@ -1240,6 +1336,13 @@ class FloatingBubbleService : Service() {
     override fun onDestroy() {
         _isRunning.value = false
         overlayInitialized = false
+        focusLossClearJob?.cancel()
+        captureWatchdogView?.removeCallbacks(captureWatchdog)
+        captureWatchdogView = null
+        if (inputDeviceListenerRegistered) {
+            inputManager?.unregisterInputDeviceListener(inputDeviceListener)
+            inputDeviceListenerRegistered = false
+        }
         trajectoryAutoStopJob?.cancel()
         ReplayCoordinator.detach()
         replayPill.hide()

@@ -174,12 +174,11 @@ class EventHandler(
      * 不是固定正中心。用于 M 键关地图这类需要“点一下某个映射按钮”的场景。
      */
     fun tapMappedKey(keyCode: Int, onFinished: (() -> Unit)? = null) {
-        val map = keyMap[keyCode]
-        if (map == null) {
+        val point = keyMap[keyCode]?.let { humanizedMap(it).position }
+        if (point == null) {
             onFinished?.invoke()
             return
         }
-        val point = clampToScreen(map.position + jitterOffset(map))
         tapExtraPointsSequential(listOf(point), 0L, 0L, humanize = false) {
             onFinished?.invoke()
         }
@@ -250,10 +249,17 @@ class EventHandler(
     /** 宏触点是否仍在按下；防止 UP 步骤与 finally 重复释放同一个触点。 */
     private val activeSeqPointers = HashSet<Int>(16)
 
-    /** 宏的一步：在指定位置按下，不经过任何按键模式/换位逻辑。 */
-    fun pressSeqPointer(pointerId: Int, position: Offset) {
+    /**
+     * 宏的一步：按 [keyCode] 对应按钮的当前位置按下。
+     *
+     * 落点复用普通按键的拟人化分布（[humanizedMap]），和玩家手按按钮一致；
+     * 不再由调用方传一个固定中心点。返回 false 表示该按键当前没有映射。
+     */
+    fun pressSeqPointer(pointerId: Int, keyCode: Int): Boolean {
+        val map = keyMap[keyCode] ?: return false
         activeSeqPointers.add(pointerId)
-        eventInjector.injectPointer(pointerId, scriptedLanding(position), scripted = true)
+        eventInjector.injectPointer(pointerId, humanizedMap(map).position, scripted = true)
+        return true
     }
 
     fun releaseSeqPointer(pointerId: Int) {
@@ -309,6 +315,8 @@ class EventHandler(
     // Do not assume Android key codes fit a fixed array. External keyboards and
     // vendor-specific keys can legally use values outside the old 338-entry range.
     private val pressedKeyCodes = HashSet<Int>(64)
+    /** keyCode -> 最后一次按下它的 InputDevice.id，用于热插拔时只释放该设备的键。 */
+    private val pressedKeyDevices = HashMap<Int, Int>(64)
     private val shootingPress = TogglePress()
     private val heldMouseButtons = mutableSetOf<Int>()
     private var mouseHoldKeys: Set<Int> = emptySet()
@@ -831,6 +839,7 @@ class EventHandler(
         start: Offset,
         end: Offset,
         starting: Boolean = false,
+        durationOverrideMs: Long? = null,
     ) {
         stopWasdTransition()
         val baseDuration = wasdTransitionMs.coerceIn(MIN_WASD_TRANSITION_MS, MAX_WASD_TRANSITION_MS)
@@ -899,9 +908,10 @@ class EventHandler(
         } else {
             (1f + 0.35f * (turn / PI)).toFloat()
         }
-        val duration = (baseDuration * turnScale *
-            (0.85f + Random.nextFloat() * 0.30f)).toInt()
-            .coerceIn(MIN_WASD_TRANSITION_MS, MAX_WASD_TRANSITION_MS)
+        val duration = durationOverrideMs?.toInt()?.coerceAtLeast(1)
+            ?: (baseDuration * turnScale *
+                (0.85f + Random.nextFloat() * 0.30f)).toInt()
+                .coerceIn(MIN_WASD_TRANSITION_MS, MAX_WASD_TRANSITION_MS)
         // 步数只服务采样密度，不再反向决定总时长（旧的 6ms 下限会把 60ms 拖成 108ms）。
         val steps = WasdTransitionPlan.steps(duration, pathLength, inputSampleStepMs)
         val generation = wasdGeneration
@@ -1601,6 +1611,39 @@ class EventHandler(
     /** Snapshot of the key codes that are physically held down right now. */
     fun heldKeyCodes(): Set<Int> = pressedKeyCodes.toSet()
 
+    private fun markKeyPressed(keyCode: Int, deviceId: Int): Boolean {
+        if (!pressedKeyCodes.add(keyCode)) return false
+        pressedKeyDevices[keyCode] = deviceId
+        return true
+    }
+
+    private fun markKeyReleased(keyCode: Int): Boolean {
+        pressedKeyDevices.remove(keyCode)
+        return pressedKeyCodes.remove(keyCode)
+    }
+
+    /**
+     * 键盘被 USB/蓝牙重新枚举或拔掉时，系统不会再补发这些键的 UP。
+     * 只释放该 deviceId 按下过的键，保留鼠标瞄准和其他键盘的状态。
+     */
+    fun releaseKeysFromDevice(deviceId: Int): Int {
+        val keys = pressedKeyDevices.filterValues { it == deviceId }.keys.toList()
+        keys.forEach { keyCode ->
+            // 用真实 UP 路径释放，才能正确停掉宏、摇杆、连按等状态。
+            handleKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            // 宏触发键在 handleKeyEvent 顶层就被消费，不一定走到 remove。
+            pressedKeyDevices.remove(keyCode)
+            pressedKeyCodes.remove(keyCode)
+        }
+        return keys.size
+    }
+
+    /** 鼠标拔掉时清掉按下的鼠标键，避免重连后一直处于按住状态。 */
+    fun releaseHeldMouseButtons() {
+        heldMouseButtons.toList().forEach { handleMouseButton(it, false) }
+        heldMouseButtons.clear()
+    }
+
     /**
      * Re-issues a press for keys that are still physically held after the
      * mapping was replaced by a profile switch.
@@ -1699,8 +1742,8 @@ class EventHandler(
         // 光标模式（`` ` `` 唤出鼠标）下可以选择不响应 WASD：用鼠标点界面时，
         // 手还搭在键盘上很容易误触摇杆，角色会突然乱跑。只挡 WASD 与 Shift。
         if ((wasdBit != 0 || sprintBit != 0) && hasWasd && blockWasdInCursorMode && !shootingMode) {
-            if (event.action == KeyEvent.ACTION_DOWN) pressedKeyCodes.add(event.keyCode)
-            else pressedKeyCodes.remove(event.keyCode)
+            if (event.action == KeyEvent.ACTION_DOWN) markKeyPressed(event.keyCode, event.deviceId)
+            else markKeyReleased(event.keyCode)
             return true
         }
         val pointerIdKey = if (handlesAsWasd) KEYCODE_WASD else event.keyCode
@@ -1712,14 +1755,14 @@ class EventHandler(
             val wasdPointerId = pointerIds[KEYCODE_WASD]!!
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    if (!pressedKeyCodes.add(event.keyCode)) return true
+                    if (!markKeyPressed(event.keyCode, event.deviceId)) return true
                     wasdMask = wasdMask or sprintBit
                     sprintReleaseAtMs = 0L
                     handleWasd(wasdPointerId)
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    pressedKeyCodes.remove(event.keyCode)
+                    markKeyReleased(event.keyCode)
                     if (pressedKeyCodes.none { keyToSprintMask(it) != 0 })
                         wasdMask = wasdMask and sprintBit.inv()
                     // 方向键还按着就松了 Shift：疾跑在这一刻结束，但抬指要等方向键也
@@ -1741,8 +1784,8 @@ class EventHandler(
                 // Auto-repeat: only the first DOWN of a hold counts.
                 if (event.keyCode == shootingModeKeyCode) {
                     if (!shootingPress.down(event.downTime, event.repeatCount)) return true
-                    pressedKeyCodes.add(event.keyCode)
-                } else if (!pressedKeyCodes.add(event.keyCode)) return true
+                    markKeyPressed(event.keyCode, event.deviceId)
+                } else if (!markKeyPressed(event.keyCode, event.deviceId)) return true
                 // The press edge belongs to the mapping.
                 // is also mapped still triggers its action here, with no
                 // added latency.
@@ -1760,7 +1803,7 @@ class EventHandler(
             }
 
             MotionEvent.ACTION_UP -> {
-                if (!pressedKeyCodes.remove(event.keyCode)) return true
+                if (!markKeyReleased(event.keyCode)) return true
 
                 // Release against the mapping that received the press, i.e.
                 // the profile we are about to leave.
@@ -1897,6 +1940,7 @@ class EventHandler(
         // 摇杆落点同样不能出屏：贴边的摇杆 + 随机偏移会越界。
         val target = clampToScreen(rawTarget)
         val directionChanged = joystickMotion.activeMask != effectiveMask
+        val sprintChanged = (joystickMotion.activeMask xor effectiveMask) and MASK_SPRINT != 0
         // 过渡期间同一方向的按键重复（长按 W/D 的系统 repeat）不能把触点提前拉到终点，
         // 否则 80ms 的弧线只走了第一帧就被截断。
         if (!directionChanged && wasdTransitionJob?.isActive == true) return
@@ -1908,7 +1952,7 @@ class EventHandler(
             transitionPointerId = pointerId
             eventInjector.setMoveGeneration(pointerId, wasdGeneration)
         }
-        val actualStart = joystickMotion.target
+        val actualStart = joystickMotion.lastSentPoint
         val center = entry.center!!
         lastWasdCenter = center
         // 新按下的**起点**来自「回中/出发圆」内的均匀随机点（不是摇杆正中心）。
@@ -1920,6 +1964,14 @@ class EventHandler(
             startPoint != target
         // 返回 false 表示 update 把落点交给过渡协程；触点轨迹由注入层统一录制，
         // 过渡的每个中间点都会按真实注入坐标落到轨迹里。
+        // 疾跑档的推杆/回拉单独用 20–35ms 随机时长：普通换向的 60ms 对“按 Shift
+        // 加速/松 Shift 减速”太慢，手感像按了没反应。只在疾跑位发生变化（或从静止
+        // 直接带 Shift 起步）时覆盖，疾跑中换方向仍走普通换向过渡。
+        val sprintTransitionMs = if ((sprintChanged || starting) &&
+            effectiveMask and MASK_SPRINT != 0
+        ) {
+            Random.nextLong(SPRINT_TRANSITION_MIN_MS, SPRINT_TRANSITION_MAX_MS + 1)
+        } else null
         val moved = joystickMotion.update(
             pointerId,
             effectiveMask,
@@ -1942,6 +1994,7 @@ class EventHandler(
                 startPoint,
                 target,
                 starting,
+                durationOverrideMs = sprintTransitionMs,
             )
         }
         if (wasdHumanization) {
@@ -2890,6 +2943,7 @@ class EventHandler(
             .forEach { it.resetPendingActions() }
         eventInjector.clear()
         pressedKeyCodes.clear()
+        pressedKeyDevices.clear()
         shootingPress.reset()
         mappingPressed.clear()
         cancelToggle.clear()
@@ -2929,6 +2983,9 @@ class EventHandler(
         const val DEFAULT_WASD_TRANSITION_MS = 60
         const val MIN_WASD_TRANSITION_MS = 40
         const val MAX_WASD_TRANSITION_MS = 200
+        /** Shift 推杆/回拉的随机时长（ms）：比普通换向快，避免加速/减速像没反应。 */
+        const val SPRINT_TRANSITION_MIN_MS = 20L
+        const val SPRINT_TRANSITION_MAX_MS = 35L
 
         /** 转角超过该值（约 34°）且两端都在摇杆半径上时，换向贴外圈画圆弧。 */
         const val SMALL_TURN_RAD = 0.6f

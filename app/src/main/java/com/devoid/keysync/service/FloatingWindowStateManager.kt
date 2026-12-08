@@ -1345,13 +1345,11 @@ class FloatingWindowStateManager @Inject constructor(
                     // 兜底：鼠标固件万一不发 UP，最长循环 60 秒后自动停，避免无限点击。
                     if (SystemClock.uptimeMillis() - startedAt > 60_000L) break
                     val items = _containerItems.value
-                    val meleeItem = items.firstOrNull { it.boundKeyCode() == macro.meleeKeyCode } ?: break
-                    val slotOne = items.firstOrNull { it.boundKeyCode() == KeyEvent.KEYCODE_1 } ?: break
-                    val meleeCenter = meleeItem.touchCenter ?: break
-                    val oneCenter = slotOne.touchCenter ?: break
-                    tapSeqCenter(meleeCenter)
+                    if (items.none { it.boundKeyCode() == macro.meleeKeyCode }) break
+                    if (items.none { it.boundKeyCode() == KeyEvent.KEYCODE_1 }) break
+                    tapSeqKey(macro.meleeKeyCode)
                     delay(macro.delayMs.coerceIn(20, 1000).toLong())
-                    tapSeqCenter(oneCenter)
+                    tapSeqKey(KeyEvent.KEYCODE_1)
                 }
             } finally {
                 quickMeleeHeld = false
@@ -1360,10 +1358,16 @@ class FloatingWindowStateManager @Inject constructor(
         return true
     }
 
-    /** 在指定屏幕坐标注入一次短按，供循环类宏复用；[holdMs] 默认 5ms。 */
-    private suspend fun tapSeqCenter(center: androidx.compose.ui.geometry.Offset, holdMs: Long = 5) {
+    /**
+     * 按 [keyCode] 对应的按钮注入一次短按，供循环类宏复用；[holdMs] 默认 5ms。
+     * 落点在 EventHandler 内按该按钮的拟人化分布采样，和手按一致。
+     */
+    private suspend fun tapSeqKey(keyCode: Int, holdMs: Long = 5) {
         val pointer = eventHandler.allocateSeqPointer()
-        eventHandler.pressSeqPointer(pointer, center)
+        if (!eventHandler.pressSeqPointer(pointer, keyCode)) {
+            delay(holdMs.coerceAtLeast(1))
+            return
+        }
         try {
             delay(holdMs.coerceAtLeast(1))
         } finally {
@@ -1406,6 +1410,13 @@ class FloatingWindowStateManager @Inject constructor(
             return false
         }
         val hold = macro.holdMs.coerceIn(5, 100).toLong()
+        // 快速切枪宏是唯一涉及换位的宏：一按触发键就先把 R / 右键归位，
+        // 不等脚本跑完。否则宏执行期间按钮位置和玩家看到的不一致，
+        // 而且最后再挪一次会让人以为“按下去没反应、结束时才换”。
+        // 合盾 / 扇贝盾这类宏即使序列里有 X，也只是把 X 点给游戏。
+        if (macro === profile.keyMacro) {
+            applyQuickSwap(KeyEvent.KEYCODE_1)
+        }
         keyMacroJob = scope.launch {
             // DOWN 的触点要跨步骤保持，UP 时按同一个 keyCode 释放。
             val held = mutableMapOf<Int, Int>()
@@ -1420,20 +1431,24 @@ class FloatingWindowStateManager @Inject constructor(
                         completed = false
                         break
                     }
-                    val center = if (step.action == SeqAction.WAIT) null
-                    else items.firstOrNull { it.boundKeyCode() == step.keyCode }?.touchCenter
+                    val target = if (step.action == SeqAction.WAIT) null
+                    else items.firstOrNull { it.boundKeyCode() == step.keyCode }
                     when (step.action) {
                         SeqAction.WAIT -> Unit
                         SeqAction.DOWN -> {
-                            if (center == null) {
+                            if (target == null) {
                                 // 按钮缺失或还没布局：这一跑已经不完整，收尾动作也不能
                                 // 再做，否则会出现「游戏没动、按钮布局却变了」。
                                 Log.i(TAG, "macro incomplete: no target for DOWN ${step.keyCode}")
                                 completed = false
                             } else if (held[step.keyCode] == null) {
                                 val pointer = eventHandler.allocateSeqPointer()
-                                eventHandler.pressSeqPointer(pointer, center)
-                                held[step.keyCode] = pointer
+                                if (eventHandler.pressSeqPointer(pointer, step.keyCode)) {
+                                    held[step.keyCode] = pointer
+                                } else {
+                                    Log.i(TAG, "macro incomplete: no mapping for DOWN ${step.keyCode}")
+                                    completed = false
+                                }
                             }
                         }
                         SeqAction.UP -> {
@@ -1442,14 +1457,18 @@ class FloatingWindowStateManager @Inject constructor(
                             }
                         }
                         SeqAction.TAP -> {
-                            if (center == null) {
+                            if (target == null) {
                                 Log.i(TAG, "macro incomplete: no target for TAP ${step.keyCode}")
                                 completed = false
                             } else {
                                 val pointer = eventHandler.allocateSeqPointer()
-                                eventHandler.pressSeqPointer(pointer, center)
-                                delay(hold)
-                                eventHandler.releaseSeqPointer(pointer)
+                                if (eventHandler.pressSeqPointer(pointer, step.keyCode)) {
+                                    delay(hold)
+                                    eventHandler.releaseSeqPointer(pointer)
+                                } else {
+                                    Log.i(TAG, "macro incomplete: no mapping for TAP ${step.keyCode}")
+                                    completed = false
+                                }
                             }
                         }
                     }
@@ -1459,13 +1478,9 @@ class FloatingWindowStateManager @Inject constructor(
                 // 异常/中途退出时把仍按着的触点松开，避免卡键。
                 held.values.forEach { eventHandler.releaseSeqPointer(it) }
             }
-            // 快速切枪宏是**唯一**涉及换位的宏：跑完自动归位（等同于按了 1/2 归位键）。
-            // 合盾 / 扇贝盾这类宏即使序列里有 X，也只是把 X 点给游戏，不动按钮布局。
-            if (completed && macro === profile.keyMacro) {
-                applyQuickSwap(KeyEvent.KEYCODE_1)
-            }
+            // 换位已经在触发键按下时完成，这里不再重复归位。
             // 宏的**中间步骤**不碰换位：序列里的 1/2/X 只当游戏按键，不会在跑的过程中
-            // 把 R / 右键翻来翻去。只有上面快速切枪宏的收尾会主动归位一次。
+            // 把 R / 右键翻来翻去。
             //
             // 收尾保险：最后一步是点击武器槽（1/2）时，那一下常常正好落在游戏切枪
             // 动画/冷却里被吞掉，玩家看到的就是「快速切枪后没回到主武器」。隔一段
@@ -1476,10 +1491,9 @@ class FloatingWindowStateManager @Inject constructor(
                     (last.keyCode == KeyEvent.KEYCODE_1 || last.keyCode == KeyEvent.KEYCODE_2)
                 ) {
                     delay(MACRO_FINAL_SETTLE_MS)
-                    _containerItems.value
-                        .firstOrNull { it.boundKeyCode() == last.keyCode }
-                        ?.touchCenter
-                        ?.let { tapSeqCenter(it, hold.coerceAtLeast(20)) }
+                    if (_containerItems.value.any { it.boundKeyCode() == last.keyCode }) {
+                        tapSeqKey(last.keyCode, hold.coerceAtLeast(20))
+                    }
                 }
             }
         }
@@ -2087,7 +2101,7 @@ class FloatingWindowStateManager @Inject constructor(
 
     /**
      * M 键：第一次按下开图并立即切出鼠标（M 本身继续走正常映射）；
-     * 第二次按下点 ESC 映射位置并收回鼠标（进入射击模式），本次 M 被吞掉。
+     * 第二次按下点 TAB 映射位置并收回鼠标（进入射击模式），本次 M 被吞掉。
      */
     private fun handleMapMouseToggle(): Boolean {
         if (!mapToggleOpen) {
@@ -2102,10 +2116,10 @@ class FloatingWindowStateManager @Inject constructor(
         // 第二次按下：收回光标。
         mapToggleOpen = false
         fInteractArmedAt = 0L
-        // 点 ESC 的映射按钮：落点复用该按钮自己的拟人化分布（和手按普通映射一致），
+        // 点 TAB 的映射按钮：落点复用该按钮自己的拟人化分布（和手按普通映射一致），
         // 不是固定正中心。等触点抬起、地图收完，再切回射击模式，避免瞄准触点
         // 按在还开着的地图上、把玩家的标记改到准心位置。
-        eventHandler.tapMappedKey(KeyEvent.KEYCODE_ESCAPE) {
+        eventHandler.tapMappedKey(KeyEvent.KEYCODE_TAB) {
             scope.launch {
                 delay(150L)
                 eventHandler.setShootingModeEnabled(true)
@@ -3126,6 +3140,21 @@ class FloatingWindowStateManager @Inject constructor(
         latchedRelativeAxisMode = null
     }
 
+    /** 键盘设备被拔出/重新枚举：只释放这台设备按下的键。 */
+    fun onKeyboardDeviceRemoved(deviceId: Int): Int =
+        eventHandler.releaseKeysFromDevice(deviceId)
+
+    /**
+     * 鼠标设备被拔出/重新枚举：重置位移基准和设备锁存，释放鼠标按键。
+     * 不重建 uinput，也不清空键盘/瞄准状态；重连后下一次鼠标事件会自然建立新基准。
+     */
+    fun onMouseDeviceRemoved() {
+        lastMouseDeviceId = -1
+        resetMouseRawBaseline()
+        mouseButtons.reset()
+        eventHandler.releaseHeldMouseButtons()
+    }
+
     /* ----------------- profile CRUD ----------------- */
 
     fun switchProfile(id: String) {
@@ -3631,14 +3660,18 @@ class FloatingWindowStateManager @Inject constructor(
                     val scaled = Offset(clamped.x * sensitivity, clamped.y * vertical)
                     return eventHandler.handlePointerMove(scaled)
                 }
-                // 非射击模式：鼠标指针 1:1 跟手移动（不乘灵敏度）。
-                val position = _mousePointerOffset.value + rawOffset
+                // 非射击模式：鼠标指针按「光标灵敏度」缩放后移动。
+                // 射击模式用滑块映射出的 0.3x..3x 增益；光标模式单独一个倍率，
+                // 默认 1.5x（原来的 1:1 太快的人觉得慢，太慢的人也能调）。
+                val cursorGain = _appConfig.value.cursorSensitivity.coerceIn(0.2f, 5f)
+                val scaledOffset = rawOffset * cursorGain
+                val position = _mousePointerOffset.value + scaledOffset
                 _mousePointerOffset.value = Offset(
                     position.x.coerceIn(0f, (screen.x - (overlayOrigin?.x ?: 0f) - 1f).coerceAtLeast(0f)),
                     position.y.coerceIn(0f, (screen.y - (overlayOrigin?.y ?: 0f) - 1f).coerceAtLeast(0f))
                 )
                 eventHandler.mousePointerPosition = _mousePointerOffset.value + (overlayOrigin ?: Offset.Zero)
-                return eventHandler.handlePointerMove(rawOffset)
+                return eventHandler.handlePointerMove(scaledOffset)
 
             }
 

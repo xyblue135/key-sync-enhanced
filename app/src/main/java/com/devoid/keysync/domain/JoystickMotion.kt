@@ -13,6 +13,8 @@ internal class JoystickMotion(
     private var lastPointer = -1
     private var lastCenter = Offset.Zero
     private var lastTarget = Offset.Zero
+    /** 最后一次真正注入的坐标（过渡中也会随中间点更新），用于被打断时无缝续接。 */
+    private var lastSent = Offset.Zero
 
     /** 当前按下的方向位；0 表示没有触点。 */
     @get:Synchronized
@@ -21,6 +23,10 @@ internal class JoystickMotion(
     /** 最后一次实际注入的落点。 */
     @get:Synchronized
     val target: Offset get() = lastTarget
+
+    /** 最后一次真正发出去的坐标；过渡被疾跑/换向打断时从这里继续。 */
+    @get:Synchronized
+    val lastSentPoint: Offset get() = lastSent
 
     /**
      * 返回 true 表示已经把触点移到 [target]；false 表示调用方接管了这次换向，
@@ -62,15 +68,23 @@ internal class JoystickMotion(
         if (reanchor) release(lastPointer)
         val started = lastMask == 0 || reanchor
         if (started) {
-            start(pointer, downPoint, if (sendTarget) target else startOffset)
+            val firstTarget = if (sendTarget) target else startOffset
+            start(pointer, downPoint, firstTarget)
+            lastSent = firstTarget
         } else {
             // 方向切换时先补一帧中点：真人的拇指是划过旧方向到新方向，不会瞬移。
             // 只多发一条 MOVE，不引入等待，也不触发 reanchor。
             if (lastMask != mask && sendTarget) {
                 val via = (lastTarget + target) / 2f
-                if (via != lastTarget && via != target) move(pointer, via)
+                if (via != lastTarget && via != target) {
+                    move(pointer, via)
+                    lastSent = via
+                }
             }
-            if (sendTarget) move(pointer, target)
+            if (sendTarget) {
+                move(pointer, target)
+                lastSent = target
+            }
         }
         lastMask = mask
         lastPointer = pointer
@@ -94,6 +108,7 @@ internal class JoystickMotion(
         if (lastTarget == target) return
         move(pointer, target)
         lastTarget = target
+        lastSent = target
     }
 
     /**
@@ -107,9 +122,14 @@ internal class JoystickMotion(
         if (lastMask == 0 || lastMask != mask || lastPointer != pointer) return
         move(pointer, target)
         lastTarget = target
+        lastSent = target
     }
 
     // The caller already cancelled contacts when replacing mappings or entering the editor.
     @Synchronized
-    fun reset() { lastMask = 0; lastPointer = -1 }
+    fun reset() {
+        lastMask = 0
+        lastPointer = -1
+        lastSent = Offset.Zero
+    }
 }

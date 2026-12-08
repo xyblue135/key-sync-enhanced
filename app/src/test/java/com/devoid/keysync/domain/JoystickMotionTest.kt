@@ -49,6 +49,34 @@ class JoystickMotionTest {
         assertTrue(handedOff)
         assertTrue(rig.events.isEmpty())
         assertEquals(Offset(300f, 470f), rig.motion.target)
+        // 真正注出去的还是旧落点；疾跑推杆被打断时应从这里续接，而不是跳到名义终点。
+        assertEquals(Offset(300f, 620f), rig.motion.lastSentPoint)
+    }
+
+    @Test fun interruptedTransitionContinuesFromLastSentPoint() {
+        val rig = Rig()
+        val start = Offset(320f, 660f)
+        val walkTarget = Offset(300f, 620f)
+        rig.motion.update(
+            3,
+            1,
+            center,
+            walkTarget,
+            sendTarget = false,
+            startOffset = start,
+        )
+        // 过渡中途按 Shift：update 只登记新目标，不发事件，lastSent 应停在旧起点。
+        val handedOff = !rig.motion.update(
+            3,
+            1 or sprint,
+            center,
+            Offset(300f, 470f),
+            sendTarget = false,
+            reanchorOnSprint = false,
+        )
+        assertTrue(handedOff)
+        assertEquals(start, rig.motion.lastSentPoint)
+        assertFalse(rig.events.contains("up:3"))
     }
 
     @Test fun steadySprintDoesNotRestartAndOnlyJoystickIsReleased() {
